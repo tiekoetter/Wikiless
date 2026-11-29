@@ -13,7 +13,7 @@ services:
       DOMAIN: ${DOMAIN:-localhost:8180}
       REDIS_URL: redis://wikiless_redis:6379
       DEFAULT_LANG: ${DEFAULT_LANG:-en}
-      THEME: ${THEME:-dark}
+      THEME: ${THEME:-}
       TRUST_PROXY: ${TRUST_PROXY:-true}
       TRUST_PROXY_ADDRESS: ${TRUST_PROXY_ADDRESS:-127.0.0.1}
       WIKILESS_CONTACT_EMAIL: ${WIKILESS_CONTACT_EMAIL:-}
