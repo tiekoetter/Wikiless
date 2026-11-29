@@ -1215,10 +1215,23 @@ module.exports = function Utils(redis, gotClient = null) {
     return config.default_lang
   }
   
+  const languageDisplayNames = new Map()
+
   // Return the language name in its own locale when possible (e.g. 'zh' -> '中文')
   this.getLanguageDisplayName = (code) => {
     if(!code) return code
 
+    // Creating Intl.DisplayNames is slow, and every unknown `lang` value and
+    // every preferences page looks up the name of all editions.
+    if(!languageDisplayNames.has(code)) {
+      const name = languageDisplayName(code)
+      if(!this.validLang(code)) return name
+      languageDisplayNames.set(code, name)
+    }
+    return languageDisplayNames.get(code)
+  }
+
+  function languageDisplayName(code) {
     // special mapping for Chinese variants as requested
     const specialMap = {
       'zh': '中文',
