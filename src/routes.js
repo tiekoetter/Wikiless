@@ -23,21 +23,33 @@ module.exports = (app, utils) => {
   // uncached media downloads should consume the filesystem/upstream allowance.
   app.get(/^\/media/, filesystemRateLimit)
 
+  const preferenceCookieOptions = {
+    maxAge: 365 * 24 * 60 * 60 * 1000,
+    httpOnly: true,
+    sameSite: 'lax'
+  }
+
+  // Query strings and form bodies can also carry arrays and objects.
+  function preferenceValue(value) {
+    if(typeof value !== 'string' || value.length > 64) {
+      return null
+    }
+    return value.toLowerCase()
+  }
+
   app.all(/.*/, (req, res, next) => {
-    let themeOverride = req.query.theme
+    const themeOverride = preferenceValue(req.query.theme)
     if(themeOverride) {
-      themeOverride = themeOverride.toLowerCase()
       req.cookies.theme = themeOverride
-      res.cookie('theme', themeOverride, { maxAge: 31536000, httpOnly: true })
+      res.cookie('theme', themeOverride, preferenceCookieOptions)
     } else if(!req.cookies.theme && req.cookies.theme !== '') {
       req.cookies.theme = config.theme
     }
 
-    let langOverride = req.query.default_lang
+    const langOverride = preferenceValue(req.query.default_lang)
     if(langOverride) {
-      langOverride = langOverride.toLowerCase()
       req.cookies.default_lang = langOverride
-      res.cookie('default_lang', langOverride, { maxAge: 31536000, httpOnly: true })
+      res.cookie('default_lang', langOverride, preferenceCookieOptions)
     } else if(!req.cookies.default_lang) {
       req.cookies.default_lang = config.default_lang
     }
@@ -238,12 +250,18 @@ module.exports = (app, utils) => {
   }
 
   app.post('/preferences', (req, res) => {
-    const theme = req.body.theme
-    const default_lang = req.body.default_lang
+    const body = req.body || {}
+    const theme = preferenceValue(body.theme)
+    const default_lang = preferenceValue(body.default_lang)
     const back = sanitizeBackRedirect(req.query.back)
 
-    res.cookie('theme', theme, { maxAge: 365 * 24 * 60 * 60 * 1000, httpOnly: true })
-    res.cookie('default_lang', default_lang, { maxAge: 365 * 24 * 60 * 60 * 1000, httpOnly: true })
+    // An empty theme is the "Auto" choice and has to be stored as well.
+    if(theme !== null) {
+      res.cookie('theme', theme, preferenceCookieOptions)
+    }
+    if(default_lang) {
+      res.cookie('default_lang', default_lang, preferenceCookieOptions)
+    }
 
     return res.redirect(back)
   })

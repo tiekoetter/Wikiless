@@ -90,6 +90,27 @@ describe('Routes wiring', () => {
     expect(utils.preferencesPage.mock.calls[0][0].cookies.default_lang).toBe('fr');
   });
 
+  it('query preference override cookies last a year', async () => {
+    const res = await request(app).get('/preferences?theme=dark&default_lang=fr');
+    for(const cookie of res.headers['set-cookie']) {
+      expect(cookie).toMatch(/Max-Age=31536000;/);
+      expect(cookie).toMatch(/HttpOnly/);
+      expect(cookie).toMatch(/SameSite=Lax/);
+    }
+  });
+
+  it.each([
+    'theme=a&theme=b',
+    'default_lang=a&default_lang=b',
+    'theme[x]=1&default_lang[y]=2',
+    `theme=${'a'.repeat(65)}`,
+  ])('ignores malformed preference override %s', async (query) => {
+    const res = await request(app).get(`/preferences?${query}`);
+    expect(res.status).toBe(200);
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(utils.preferencesPage.mock.calls[0][0].cookies).toEqual({ theme: 'auto', default_lang: 'en' });
+  });
+
   it('GET /about -> sendFile about.html', async () => {
     const res = await request(app).get('/about');
     expect(res.status).toBe(200);
@@ -226,6 +247,27 @@ describe('Routes wiring', () => {
     const ck = res.headers['set-cookie'].join(' ');
     expect(ck).toMatch(/theme=dark/);
     expect(ck).toMatch(/default_lang=fr/);
+  });
+
+  it('POST /preferences stores the Auto theme as an empty cookie', async () => {
+    const csrf = await csrfRequest();
+    const res = await request(app)
+      .post('/preferences')
+      .send(`theme=&default_lang=de&_csrf=${csrf.token}`);
+    expect(res.status).toBe(302);
+    const ck = res.headers['set-cookie'].join(' ');
+    expect(ck).toMatch(/theme=;/);
+    expect(ck).toMatch(/default_lang=de;/);
+  });
+
+  it('POST /preferences ignores non-string preference values', async () => {
+    const csrf = await csrfRequest();
+    const res = await request(app)
+      .post('/preferences?back=/xyz')
+      .send(`theme[]=a&theme[]=b&default_lang[k]=v&_csrf=${csrf.token}`);
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe('/xyz');
+    expect(res.headers['set-cookie']).toBeUndefined();
   });
 
   it('POST /preferences accepts encoded safe redirect paths', async () => {
