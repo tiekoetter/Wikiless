@@ -3,3 +3,8 @@ docker-compose.yml
 node_modules
 *.md
 .env*
+__tests__
+coverage
+# Locally cached media must not end up in the image.
+media/*
+!media/map.png

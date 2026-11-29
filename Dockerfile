@@ -21,7 +21,7 @@ RUN groupadd --gid $GID appgroup && \
 
 USER appuser
 # Clean npm cache to reduce image size:
-RUN npm ci --only=production --omit=optional && npm cache clean --force
+RUN npm ci --omit=dev --omit=optional && npm cache clean --force
 
 # Runtime stage needs redeclared arguments
 ARG UID=200003
@@ -33,6 +33,8 @@ ARG UID=200003
 ARG GID=200003
 
 WORKDIR /wikiless
+
+ENV NODE_ENV=production
 
 # removing build artifacts (Only copy what's strictly necessary for runtime.)
 COPY --from=build --chown=$UID:$GID /wikiless/package.json ./
