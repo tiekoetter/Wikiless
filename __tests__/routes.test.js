@@ -338,6 +338,16 @@ describe('Routes wiring', () => {
     );
   });
 
+  it('GET /wiki/:page with several slashes keeps the whole title', async () => {
+    const res = await request(app).get('/wiki/Wikipedia:Manual_of_Style/Dates_and_numbers/Archive_1');
+    expect(res.status).toBe(200);
+    expect(res.text).toBe('HANDLED_/wiki/');
+    expect(utils.handleWikiPage.mock.calls[0][0].params).toMatchObject({
+      page: 'Wikipedia:Manual_of_Style',
+      sub_page: 'Dates_and_numbers/Archive_1',
+    });
+  });
+
   it('GET /wiki/File:* redirects to the commons media path', async () => {
     const fileName = 'Example:One.jpg';
     const hash = crypto.createHash('md5').update(fileName, 'utf8').digest('hex');
@@ -355,6 +365,7 @@ describe('Routes wiring', () => {
     expect(utils.handleWikiPage).toHaveBeenCalledWith(
       expect.any(Object), expect.any(Object), '/wiki/Map'
     );
+    expect(utils.handleWikiPage.mock.calls[0][0].params[0]).toBe('4/1/2');
   });
 
   it('GET /api/rest_v1/page/pdf/:page downloads proxied PDF', async () => {

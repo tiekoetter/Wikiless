@@ -169,10 +169,18 @@ module.exports = (app, utils) => {
   }
 
 
-  app.get('/wiki/:page/:sub_page', (req, res) => {
+  // Has to be registered before the generic sub-page route below.
+  app.get(/^\/wiki\/Special:Map\/(.*)$/, (req, res, next) => {
+    return handleWikiPage(req, res, '/wiki/Map')
+  })
+
+  // Titles may contain any number of slashes, e.g.
+  // /wiki/Wikipedia:Manual_of_Style/Dates_and_numbers/Archive_1
+  app.get('/wiki/:page/*sub_page', (req, res) => {
     if (redirectFilePage(req, res)) {
       return
     }
+    req.params.sub_page = req.params.sub_page.join('/')
     return handleWikiPage(req, res, '/wiki/')
   })
 
@@ -185,10 +193,6 @@ module.exports = (app, utils) => {
 
   app.get('/w/:file', (req, res, next) => {
     return handleWikiPage(req, res, '/w/')
-  })
-
-  app.get(/^\/wiki\/Special:Map\/.*$/, (req, res, next) => {
-    return handleWikiPage(req, res, '/wiki/Map')
   })
 
   app.get('/api/rest_v1/page/pdf/:page', filesystemRateLimit, async (req, res, next) => {
