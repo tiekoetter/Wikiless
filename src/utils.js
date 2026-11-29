@@ -591,12 +591,13 @@ module.exports = function Utils(redis, gotClient = null) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtmlAttribute(title)}</title>
 <link rel="stylesheet" href="/wikiless.css?v=${stylesheetVersion}">
-<link rel="icon" href="/wikiless-favicon.ico">
+<link rel="icon" href="/wikiless-favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/wikiless-favicon.svg" type="image/svg+xml">
 ${head}</head>
 <body class="${escapeHtmlAttribute(bodyClass)}">
 <header class="wl-header">
 <div class="wl-header-inner">
-<a class="wl-brand" href="/?lang=${encodeURIComponent(lang)}"><img src="/wikiless-favicon.ico" alt="" width="32" height="32"><span>Wikiless</span></a>
+<a class="wl-brand" href="/?lang=${encodeURIComponent(lang)}"><img src="/wikiless-favicon.svg" alt="" width="32" height="32"><span>Wikiless</span></a>
 <form class="wl-search" action="/w/index.php" method="get" role="search">
 <input type="search" name="search" placeholder="${escapedSearchLabel}" aria-label="${escapedSearchLabel}" autocomplete="off" autocapitalize="none" spellcheck="false">
 <input type="hidden" name="lang" value="${escapedLang}">
