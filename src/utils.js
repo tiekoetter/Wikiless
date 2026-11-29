@@ -1,4 +1,10 @@
-module.exports = function(redis, gotClient = null) {
+module.exports = function Utils(redis, gotClient = null) {
+  // Called without `new`, `this` would be the global object and every helper
+  // below would become a global.
+  if(!(this instanceof Utils)) {
+    return new Utils(redis, gotClient)
+  }
+
   const config = require('../wikiless.config')
   const parser = require('node-html-parser')
   const fs = require('fs').promises

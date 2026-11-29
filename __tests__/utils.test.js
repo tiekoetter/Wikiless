@@ -61,6 +61,15 @@ describe('Utils factory', () => {
     };
   }
 
+  test('the factory does not leak helpers onto the global object when called without new', () => {
+    const plain = Utils(fakeRedis);
+
+    expect(plain).not.toBe(globalThis);
+    expect(plain.validLang('en')).toBe(true);
+    expect(globalThis.validLang).toBeUndefined();
+    expect(globalThis.download).toBeUndefined();
+  });
+
   test('download(): missing URL returns proper error', async () => {
     const result = await utils.download('');
     expect(result).toEqual({ success: false, reason: 'MISSING_URL' });
