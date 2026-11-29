@@ -16,9 +16,7 @@ jest.mock('../src/utils.js', () => {
       proxyMedia:     jest.fn(async () => ({ success: true, path: 'DUMMY_PATH' })),
       isMediaCached:  jest.fn(async () => false),
       preferencesPage:jest.fn(() => '<html>PREFERENCES</html>'),
-      customLogos:    jest.fn(() => false),
-      wikilessLogo:   jest.fn(() => 'LOGO_PATH'),
-      wikilessFavicon:jest.fn(() => 'FAVICON_PATH'),
+      aboutPage:      jest.fn(async () => '<html>ABOUT</html>'),
     };
   };
 });
@@ -57,9 +55,7 @@ beforeEach(() => {
   utils.proxyMedia.mockImplementation(async () => ({ success: true, path: 'DUMMY_PATH' }));
   utils.isMediaCached.mockImplementation(async () => false);
   utils.preferencesPage.mockImplementation((req) => `<html>PREFERENCES<input type="hidden" name="_csrf" value="${req.csrfToken()}"></html>`);
-  utils.customLogos.mockImplementation(() => false);
-  utils.wikilessLogo.mockImplementation(() => 'LOGO_PATH');
-  utils.wikilessFavicon.mockImplementation(() => 'FAVICON_PATH');
+  utils.aboutPage.mockImplementation(async () => '<html>ABOUT</html>');
   app = express();
   app.use(cookieParser());
   app.use(bodyParser.urlencoded({ extended: true }));
@@ -113,57 +109,16 @@ describe('Routes wiring', () => {
     expect(utils.preferencesPage.mock.calls[0][0].cookies).toEqual({ theme: 'auto', default_lang: 'en' });
   });
 
-  it('GET /about -> sendFile about.html', async () => {
+  it('GET /about -> render about page', async () => {
     const res = await request(app).get('/about');
     expect(res.status).toBe(200);
-    expect(res.text).toMatch(/SENDFILE:.*about\.html$/);
+    expect(res.text).toBe('<html>ABOUT</html>');
+    expect(utils.aboutPage).toHaveBeenCalledWith(expect.objectContaining({ cookies: expect.any(Object) }));
   });
 
   it('GET /w/load.php -> 404', async () => {
     const res = await request(app).get('/w/load.php');
     expect(res.status).toBe(404);
-  });
-
-  it('GET /static/favicon/wikipedia.ico -> sendFile favicon', async () => {
-    const res = await request(app).get('/static/favicon/wikipedia.ico');
-    expect(res.status).toBe(200);
-    expect(res.text).toBe('SENDFILE:FAVICON_PATH');
-    expect(utils.wikilessFavicon).toHaveBeenCalled();
-  });
-
-  it('GET wikipedia logo paths -> sendFile logo', async () => {
-    const res = await request(app).get('/static/images/project-logos/enwiki.png');
-    expect(res.status).toBe(200);
-    expect(res.text).toBe('SENDFILE:LOGO_PATH');
-    expect(utils.wikilessLogo).toHaveBeenCalled();
-  });
-
-  it('GET Wikimedia footer button -> sendFile bundled asset', async () => {
-    const res = await request(app).get('/static/images/footer/wikimedia-button.svg');
-    expect(res.status).toBe(200);
-    expect(res.text).toMatch(/SENDFILE:.*wikimedia-button\.svg$/);
-  });
-
-  it('GET custom language copyright logo -> sendFile custom logo', async () => {
-    utils.customLogos.mockReturnValueOnce('CUSTOM_LOGO_PATH');
-    const res = await request(app).get('/static/images/mobile/copyright/wikipedia-wordmark-fr.svg');
-    expect(res.status).toBe(200);
-    expect(res.text).toBe('SENDFILE:CUSTOM_LOGO_PATH');
-    expect(utils.customLogos).toHaveBeenCalledWith(
-      '/static/images/mobile/copyright/wikipedia-wordmark-fr.svg',
-      'fr'
-    );
-  });
-
-  it('GET English copyright wordmark -> sendFile custom logo', async () => {
-    utils.customLogos.mockReturnValueOnce('EN_WORDMARK_PATH');
-    const res = await request(app).get('/static/images/mobile/copyright/wikipedia-wordmark-en.svg');
-    expect(res.status).toBe(200);
-    expect(res.text).toBe('SENDFILE:EN_WORDMARK_PATH');
-    expect(utils.customLogos).toHaveBeenCalledWith(
-      '/static/images/mobile/copyright/wikipedia-wordmark-en.svg',
-      'en'
-    );
   });
 
   it('GET /media/* proxies upload media', async () => {

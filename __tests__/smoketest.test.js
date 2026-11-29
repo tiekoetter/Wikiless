@@ -9,6 +9,8 @@ jest.mock('../wikiless.config', () => ({
   ssl_port: 0,
   nonssl_port: 0,
   http_addr: '127.0.0.1',
+  default_lang: 'en',
+  theme: '',
 }));
 
 const request = require('supertest');
@@ -20,25 +22,30 @@ describe('GET /health', () => {
     expect(res.statusCode).toBe(200);
   });
 
-  it('serves bundled Wikipedia skin and badge assets', async () => {
-    const paths = [
-      '/static/favicon/wikipedia.ico',
-      '/static/images/project-logos/enwiki-2x.png',
-      '/static/images/mobile/copyright/wikipedia-wordmark-en.svg',
-      '/w/skins/Vector/resources/common/images/external-link-ltr-icon.svg?48e54',
-      '/w/extensions/WikimediaBadges/resources/images/badge-golden-star.png?ed948',
-      '/w/extensions/WikimediaBadges/resources/images/badge-silver-star.png?70a8c',
-      '/static/images/footer/wikimedia-button.svg',
-      '/static/images/footer/wikimedia.svg',
-      '/w/resources/assets/poweredby_mediawiki.svg',
-      '/w/resources/assets/mediawiki_compact.svg',
-    ];
+  it('serves the stylesheet and icon that every page links to', async () => {
+    const page = await request(app).get('/preferences').set('Cookie', 'theme=dark');
+    expect(page.statusCode).toBe(200);
+    expect(page.text).toContain('class="client-nojs skin-theme-clientpref-night"');
 
-    for(const assetPath of paths) {
-      const res = await request(app).get(assetPath);
+    const assets = page.text.match(/(?:href|src)="(\/wikiless[^"]+)"/g).map((attribute) => attribute.split('"')[1]);
+    expect(assets).toEqual(expect.arrayContaining([expect.stringMatching(/^\/wikiless\.css/), '/wikiless-favicon.ico']));
+    for(const asset of new Set(assets)) {
+      const res = await request(app).get(asset);
       expect(res.statusCode).toBe(200);
-      expect(res.body.length || res.text.length).toBeGreaterThan(0);
     }
+
+    const css = await request(app).get('/wikiless.css');
+    expect(css.headers['content-type']).toMatch(/text\/css/);
+    // Both ways of getting the dark theme must be styled.
+    expect(css.text).toContain('html.skin-theme-clientpref-night');
+    expect(css.text).toMatch(/prefers-color-scheme: dark\) \{\s*html\.skin-theme-clientpref-os/);
+  });
+
+  it('shows the about page in the page shell', async () => {
+    const res = await request(app).get('/about');
+    expect(res.statusCode).toBe(200);
+    expect(res.text).toContain('<link rel="stylesheet" href="/wikiless.css');
+    expect(res.text).toContain('<h1>About</h1>');
   });
 
   it('serves the bundled .well-known policy files', async () => {
@@ -60,12 +67,5 @@ describe('GET /health', () => {
     const res = await request(app).post('/preferences').send(`theme=${'a'.repeat(64 * 1024)}`);
     expect(res.statusCode).toBe(413);
     expect(res.text).toBe('Payload Too Large');
-  });
-
-  it('serves /static-prefixed bundled files directly', async () => {
-    const res = await request(app).get('/static/images/mobile/copyright/wikipedia-wordmark-en.svg');
-    expect(res.statusCode).toBe(200);
-    expect(res.headers['content-type']).toMatch(/image\/svg\+xml/);
-    expect((res.text || res.body.toString())).toContain('<svg');
   });
 });

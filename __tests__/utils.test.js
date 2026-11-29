@@ -135,7 +135,7 @@ describe('Utils factory', () => {
 
     const result = await utils.download('https://de.wikipedia.org/wiki/Foo');
 
-    const cacheKey = 'wikiless:page:v3:https://de.wikipedia.org/wiki/Foo?useskin=vector';
+    const cacheKey = 'wikiless:page:v4:https://de.wikipedia.org/wiki/Foo?useskin=vector';
     expect(fakeRedis.get).toHaveBeenCalledWith(cacheKey);
     expect(result).toEqual(expect.objectContaining({
       success: true,
@@ -288,13 +288,6 @@ describe('Utils factory', () => {
     expect(utils.validLang(lang)).toBe(true);
   });
 
-  test('wikilessLogo() & wikilessFavicon() point into static/', () => {
-    const logo    = utils.wikilessLogo();
-    const favicon = utils.wikilessFavicon();
-    expect(logo).toContain(path.join('static', 'wikiless-logo.png'));
-    expect(favicon).toContain(path.join('static', 'wikiless-favicon.ico'));
-  });
-
   test('getLang() picks query -> cookie -> default', () => {
     expect(utils.getLang()).toBe('en');
     expect(utils.getLang({ query: { lang: 'FR' }, cookies: {} })).toBe('fr');
@@ -307,137 +300,204 @@ describe('Utils factory', () => {
     expect(utils.getLang({ query: { lang: 'English' }, cookies: {} })).toBe('en');
   });
 
-  test('applyUserMods() injects the right stylesheet tag', () => {
-    const html = '<head><meta></head><body/></body>';
-    const light = utils.applyUserMods(html, 'white', 'en');
-    expect(light).toContain(`href="/wikipedia_styles_light.css"`);
-
-    const dark = utils.applyUserMods(html, 'dark', 'en');
-    expect(dark).toContain(`wikipedia_styles_dark.css`);
-  });
-
-  test('applyUserMods() handles localized auto styles and mobile overrides', () => {
-    const html = '<html><head></head><body></body></html>';
-    const result = utils.applyUserMods(html, '', 'fr', true, '/wiki/Foo?lang=fr');
-    expect(result).toContain('name="viewport"');
-    expect(result).toContain('href="/styles_fr.css"');
-    expect(result).toContain('class="is-mobile"');
-    expect(result).toContain('data-wikiless-theme="auto"');
-    expect(result).toContain('href="/mobile.css?v=4"');
-    expect(result).toContain('class="wikiless-mobile-header"');
-    expect(result).toContain('class="wikiless-mobile-mark" src="/static/favicon/wikipedia.ico"');
-    expect(result).toContain('class="wikiless-mobile-search"');
-    expect(result).toContain('href="https://fr.wikipedia.org/wiki/Foo" aria-label="View on Wikipedia"');
-    expect(result).toContain('href="/?lang=fr"');
-    expect(result).toContain('href="/about"');
-    expect(result).toContain('href="/preferences?back=%2Fwiki%2FFoo%3Flang%3Dfr"');
-  });
-
-  test('applyUserMods() replaces Vector desktop viewport on mobile', () => {
-    const html = '<html><head><meta content="width=1000" name="viewport"></head><body></body></html>';
-    const result = utils.applyUserMods(html, 'white', 'en', true);
-
-    expect(result).toContain('content="width=device-width, initial-scale=1, viewport-fit=cover"');
-    expect(result).not.toContain('content="width=1000"');
-    expect(result.match(/name="viewport"/g)).toHaveLength(1);
-  });
-
-  test('applyUserMods() preserves Wikipedia classes and does not duplicate the mobile header', () => {
-    const html = '<html lang="en" class="client-nojs vector-feature-test"><head></head><body><header class="wikiless-mobile-header"></header></body></html>';
-    const result = utils.applyUserMods(html, 'white', 'en', true, '//invalid.example');
-
-    expect(result).toContain('data-wikiless-theme="light"');
-    expect(result).toContain('class="client-nojs vector-feature-test is-mobile"');
-    expect(result.match(/class="wikiless-mobile-header"/g)).toHaveLength(1);
-    expect(result.match(/<html[^>]*\bclass=/g)).toHaveLength(1);
-  });
-
   test.each([
-    ['white', 'light'],
-    ['dark', 'dark'],
-    ['', 'auto'],
-  ])('applyUserMods() exposes the %s preference to mobile CSS', (theme, mode) => {
-    const result = utils.applyUserMods(
-      '<html data-wikiless-theme="stale"><head></head><body></body></html>',
-      theme,
-      'en',
-      true
-    );
+    ['white', 'day'],
+    ['dark', 'night'],
+    ['', 'os'],
+    [undefined, 'os'],
+    ['unknown', 'os'],
+  ])('applyUserMods() turns the %s theme into Wikipedia\'s %s class', (theme, mode) => {
+    const html = '<!DOCTYPE html>\n<html lang="en" dir="ltr" class="client-nojs skin-theme-clientpref-os"><head></head><body><p>skin-theme-clientpref-os</p></body></html>';
+    const result = utils.applyUserMods(html, theme);
 
-    expect(result).toContain(`data-wikiless-theme="${mode}"`);
-    expect(result.match(/data-wikiless-theme=/g)).toHaveLength(1);
+    expect(result).toContain(`<html lang="en" dir="ltr" class="client-nojs skin-theme-clientpref-${mode}">`);
+    // Text that merely mentions the class is content, not markup.
+    expect(result).toContain('<p>skin-theme-clientpref-os</p>');
   });
 
-  test.each([
-    [{ 'sec-ch-ua-mobile': '?1', 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64)' }, true],
-    [{ 'sec-ch-ua-mobile': '?0', 'user-agent': 'Mozilla/5.0 (Linux; Android 16) Mobile' }, false],
-    [{ 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Mobile Safari/604.1' }, true],
-    [{ 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Mobile/15E148 Safari/604.1' }, false],
-    [{ 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) Firefox/143.0' }, false],
-    [{ 'x-wikiless-device': 'mobile', 'sec-ch-ua-mobile': '?0' }, true],
-  ])('isMobileRequest() honors browser and proxy device preferences %#', (headers, expected) => {
-    expect(utils.isMobileRequest({ headers })).toBe(expected);
-  });
+  // The parts of a Wikipedia page (legacy Vector skin) the shell is built from.
+  function wikipediaPage({ lang = 'en', dir = 'ltr', content = '<p>Text</p>' } = {}) {
+    return [
+      `<html class="client-nojs" lang="${lang}" dir="${dir}"><head><title>Foo - Wikipedia</title>`,
+      '<link rel="stylesheet" href="/w/load.php?modules=site.styles"><script>head()</script></head>',
+      '<body class="mediawiki ltr skin-vector ns-0 page-Foo skin-vector-legacy">',
+      '<div id="content" class="mw-body">',
+      '<div id="siteNotice">Donate now</div>',
+      '<h1 id="firstHeading" class="firstHeading"><span class="mw-page-title-main">Foo</span></h1>',
+      '<div id="bodyContent" class="vector-body">',
+      '<div id="siteSub">From Wikipedia</div>',
+      '<a class="mw-jump-link" href="#searchInput">Jump to search</a>',
+      '<div id="mw-content-text" class="mw-body-content"><div class="mw-parser-output">',
+      '<div id="toc" class="toc"><input type="checkbox" id="toctogglecheckbox"><div class="toctitle"><h2 id="mw-toc-heading">Inhalt</h2></div>',
+      '<ul><li class="toclevel-1"><a href="#History"><span class="tocnumber">1</span> <span class="toctext">History</span></a></li></ul></div>',
+      content,
+      '</div></div>',
+      '<div id="catlinks" class="catlinks"><a href="/wiki/Category:Bar">Bar</a></div>',
+      '</div></div>',
+      '<div id="mw-navigation">',
+      '<nav id="p-personal"><ul><li><a href="/wiki/Special:UserLogin">Log in</a></li></ul></nav>',
+      '<nav id="p-associated-pages"><ul><li id="ca-nstab-main" class="selected"><a href="/wiki/Foo" title="View the page [c]"><span>Article</span></a></li>',
+      '<li id="ca-talk" class="new"><a href="/w/index.php?title=Talk:Foo&amp;action=edit&amp;redlink=1"><span>Talk</span></a></li></ul></nav>',
+      '<nav id="p-views"><ul><li id="ca-view" class="selected"><a href="/wiki/Foo"><span>Read</span></a></li>',
+      '<li id="ca-edit"><a href="/w/index.php?title=Foo&amp;action=edit"><span>Edit</span></a></li>',
+      '<li id="ca-history"><a href="/w/index.php?title=Foo&amp;action=history"><span>View history</span></a></li></ul></nav>',
+      '<form id="searchform" action="/w/index.php"><input id="searchInput" type="search" name="search" placeholder="Wikipedia durchsuchen"></form>',
+      '<div id="mw-panel"><nav id="p-navigation"><a href="/wiki/Special:Random">Random article</a></nav>',
+      '<nav id="p-wikibase-otherprojects"><a href="https://www.wikidata.org/wiki/Q1">Wikidata item</a></nav>',
+      '<nav id="p-lang"><h3 id="p-lang-label"><span>In anderen Sprachen</span></h3><ul>',
+      '<li class="interlanguage-link interwiki-fr"><a href="https://fr.wikipedia.org/wiki/Fou" title="Fou – French" lang="fr" hreflang="fr"><span>Français</span></a></li>',
+      '<li class="interlanguage-link interwiki-de"><a href="https://de.wikipedia.org/wiki/Fu" title="Fu – German" lang="de" hreflang="de"><span>Deutsch</span></a></li>',
+      '</ul></nav></div></div>',
+      '<footer id="footer"><ul id="footer-info"><li id="footer-info-lastmod"> Last edited yesterday.</li>',
+      '<li id="footer-info-copyright">Text under <a href="https://en.wikipedia.org/wiki/Wikipedia:CC_BY-SA">CC BY-SA</a>; see the <a href="https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use">Terms of Use</a>.</li></ul>',
+      '<ul id="footer-places"><li><a href="/wiki/Wikipedia:About">About Wikipedia</a></li></ul></footer>',
+      '<script>tail()</script></body></html>',
+    ].join('');
+  }
 
-  test('processHtml() strips scripts, iframes, and event handlers', async () => {
+  async function processPage(page, params = '') {
     const result = await utils.processHtml(
-      {
-        url: 'https://en.wikipedia.org/wiki/Foo?useskin=vector',
-        html: '<html><head></head><body><a href="/wiki/Foo" onClick="evil()">Foo</a><div onload="evil()"></div><script>bad()</script><iframe></iframe></body></html>',
-      },
+      { url: 'https://en.wikipedia.org/wiki/Foo?useskin=vector', html: page },
       'https://en.wikipedia.org/wiki/Foo',
-      '',
-      'en'
-    );
-
-    expect(result.success).toBe(true);
-    expect(result.html).not.toContain('onClick');
-    expect(result.html).not.toContain('onload');
-    expect(result.html).not.toContain('<script>');
-    expect(result.html).not.toContain('<iframe>');
-    expect(result.html).toContain('href="/wiki/Foo?lang=en"');
-  });
-
-  test('processHtml() rewrites navigation, forms, language links, and media URLs', async () => {
-    const result = await utils.processHtml(
-      {
-        url: 'https://en.wikipedia.org/wiki/Foo?useskin=vector',
-        html: [
-          '<html><head></head><body>',
-          '<nav id="p-personal"><ul class="vector-menu-content-list"><li>old</li></ul></nav>',
-          '<form action="/w/index.php"></form>',
-          '<div id="p-wikibase-otherprojects"></div>',
-          '<div id="p-lang"><span class="interlanguage-link"><a href="https://fr.wikipedia.org/wiki/Foo">French</a></span></div>',
-          '<a href="https://en.wikipedia.org/wiki/Bar?oldid=2#History">Bar</a>',
-          '<map><area href="https://en.wikipedia.org/wiki/Baz"></map>',
-          '<img src="//upload.wikimedia.org/wikipedia/commons/Foo.png">',
-          '<img src="https://thumb.wikimedia.org/wikipedia/commons/thumb/8/87/Foo.svg/40px-Foo.svg.png?utm_source=en.wikipedia.org&amp;utm_campaign=parser&amp;utm_content=thumbnail">',
-          '<img src="https://maps.wikimedia.org/map.png">',
-          '<a href="https://www.wikidata.org/wiki/Q1">Q1</a>',
-          '</body></html>',
-        ].join(''),
-      },
-      'https://en.wikipedia.org/wiki/Foo',
-      'oldid=1',
+      params,
       'en',
       {},
       'csrf-token'
     );
-
     expect(result.success).toBe(true);
-    expect(result.html).toContain('<a href="https://en.wikipedia.org/wiki/Foo?oldid=1">View on Wikipedia</a>');
-    expect(result.html).toContain('<a href="/about">About</a>');
-    expect(result.html).toContain('<a href="/preferences?back=%2Fwiki%2FFoo%3Foldid%3D1">Preferences</a>');
-    expect(result.html).toContain('<input type="hidden" name="_csrf" value="csrf-token">');
-    expect(result.html).toContain('<input type="hidden" name="lang" value="en">');
-    expect(result.html).not.toContain('p-wikibase-otherprojects');
-    expect(result.html).toContain('href="/wiki/Foo?lang=fr"');
-    expect(result.html).toContain('href="/wiki/Bar?oldid=2&lang=en#History"');
-    expect(result.html).toContain('href="/wiki/Baz?lang=en"');
-    expect(result.html).toContain('src="/media/wikipedia/commons/Foo.png"');
-    expect(result.html).toContain('src="/media/thumb_wikimedia_org/wikipedia/commons/thumb/8/87/Foo.svg/40px-Foo.svg.png?utm_source=en.wikipedia.org&amp;utm_campaign=parser&amp;utm_content=thumbnail"');
-    expect(result.html).toContain('src="/media/maps_wikimedia_org/map.png"');
-    expect(result.html).toContain('href="/wiki/Q1"');
+    return result.html;
+  }
+
+  test('processHtml() builds the Wikiless page around the article and drops Wikipedia\'s interface', async () => {
+    const html = await processPage(wikipediaPage({ lang: 'ar', dir: 'rtl' }), 'oldid=1');
+
+    expect(html).toMatch(/^<!DOCTYPE html>\n<html lang="ar" dir="rtl" class="client-nojs skin-theme-clientpref-os">/);
+    expect(html).toContain('<title>Foo - Wikipedia</title>');
+    expect(html).toContain('<link rel="stylesheet" href="/wikiless.css?v=');
+    expect(html).toContain('<link rel="canonical" href="https://en.wikipedia.org/wiki/Foo?oldid=1">');
+    // Templates ship their responsive and dark mode rules for the current skin.
+    expect(html).toContain('<body class="mediawiki ltr skin-vector ns-0 page-Foo skin-vector-2022 skin--responsive">');
+
+    expect(html).toContain('<a class="wl-brand" href="/?lang=en">');
+    expect(html).toContain('placeholder="Wikipedia durchsuchen"');
+    expect(html).toContain('<a href="https://en.wikipedia.org/wiki/Foo?oldid=1">View on Wikipedia</a>');
+    expect(html).toContain('<a href="/preferences?back=%2Fwiki%2FFoo%3Foldid%3D1">Preferences</a>');
+
+    expect(html).toContain('<h1 id="firstHeading" class="firstHeading"><span class="mw-page-title-main">Foo</span></h1>');
+    expect(html).toContain('<div id="siteSub">From Wikipedia</div>');
+    expect(html).toContain('<p>Text</p>');
+    expect(html).toContain('<a href="/wiki/Category:Bar?lang=en">Bar</a>');
+
+    for(const dropped of ['Donate now', 'Log in', 'Random article', 'Wikidata item', 'About Wikipedia', 'Jump to search', 'load.php', 'head()', 'tail()', '>Edit<']) {
+      expect(html).not.toContain(dropped);
+    }
+  });
+
+  test('processHtml() moves the contents, languages and tabs into the page shell', async () => {
+    const html = await processPage(wikipediaPage());
+
+    // The contents leave the article and keep Wikipedia's translated heading.
+    expect(html).toContain('<main id="content" class="wl-main mw-body wl-has-toc">');
+    expect(html).toMatch(/<nav class="wl-toc"[^>]*><input type="checkbox" id="wl-toc-toggle" class="wl-toc-toggle"><label for="wl-toc-toggle" id="wl-toc-label">Inhalt<\/label><ul><li class="toclevel-1"><a href="#History">/);
+    expect(html).not.toContain('id="toc"');
+    expect(html.indexOf('class="wl-toc"')).toBeLessThan(html.indexOf('id="bodyContent"'));
+
+    expect(html).toContain('<span class="wl-menu-label">In anderen Sprachen</span><span class="wl-menu-count">2</span>');
+    expect(html).toContain('<li><a href="/wiki/Fou?lang=fr" lang="fr" hreflang="fr" title="Fou – French"><span>Français</span></a></li>');
+
+    // Tabs lose the tooltips that advertise Wikipedia's keyboard shortcuts.
+    expect(html).toContain('<nav class="wl-tabs"><ul><li class="selected"><a href="/wiki/Foo?lang=en"><span>Article</span></a></li><li class="new"><a href="/w/index.php?title=Talk%3AFoo&amp;action=edit&amp;redlink=1&amp;lang=en"><span>Talk</span></a></li></ul>');
+    expect(html).toContain('<ul><li class="selected"><a href="/wiki/Foo?lang=en"><span>Read</span></a></li><li><a href="/w/index.php?title=Foo&amp;action=history&amp;lang=en"><span>View history</span></a></li></ul></nav>');
+  });
+
+  test('processHtml() keeps the licence notice and leaves its Wikimedia Foundation links alone', async () => {
+    const html = await processPage(wikipediaPage());
+
+    expect(html).toContain('<footer class="wl-footer"><p>Last edited yesterday.</p><p>Text under <a href="/wiki/Wikipedia:CC_BY-SA?lang=en">CC BY-SA</a>; see the <a href="https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use">Terms of Use</a>.</p></footer>');
+  });
+
+  test('processHtml() renders pages without a contents box or Wikipedia page structure', async () => {
+    const html = await processPage('<html><head></head><body><p>Only text</p></body></html>');
+
+    expect(html).toContain('<main id="content" class="wl-main mw-body">');
+    expect(html).not.toContain('wl-toc');
+    expect(html).not.toContain('wl-tabs');
+    expect(html).toContain('<div id="bodyContent" class="wl-content"><p>Only text</p></div>');
+    expect(html).not.toContain('<footer');
+  });
+
+  test('processHtml() removes what only Wikipedia\'s editors and scripts use', async () => {
+    const html = await processPage(wikipediaPage({
+      content: [
+        '<section data-mw-section-id="1" id="mwAQ"><div class="mw-heading mw-heading2"><h2 id="History">History</h2>',
+        '<span class="mw-editsection">[<a href="/w/index.php?title=Foo&amp;action=edit&amp;section=1">edit</a>]</span></div>',
+        '<p id="mwAg" about="#mwt1" data-mw=\'{"parts":[{"template":{}}]}\'>See <a href="#mwBQ">below</a> and <a href="#cite_note-1">[1]</a>.</p>',
+        '<p id="mwBQ">Target</p><ol><li id="cite_note-1">Source</li></ol>',
+        '<link rel="mw:PageProp/Category" href="./Category:Foo"><meta property="mw:PageProp/toc">',
+        '<style data-mw-deduplicate="TemplateStyles:r1">.mw-parser-output .hatnote{font-style:italic}</style>',
+        '</section>',
+      ].join(''),
+    }));
+
+    expect(html).toContain('<h2 id="History">History</h2>');
+    expect(html).toContain('<li id="cite_note-1">Source</li>');
+    // Generated ids go, unless something on the page links to them.
+    expect(html).toContain('<section data-mw-section-id="1">');
+    expect(html).toContain('<p>See <a href="#mwBQ">below</a>');
+    expect(html).toContain('<p id="mwBQ">Target</p>');
+    expect(html).not.toContain('data-mw=');
+    expect(html).not.toContain('about=');
+    expect(html).not.toContain('mw-editsection');
+    expect(html).not.toContain('mw:PageProp');
+    // Styles that templates bring along are part of the article.
+    expect(html).toContain('.mw-parser-output .hatnote{font-style:italic}');
+  });
+
+  test('processHtml() lets wide tables scroll but leaves floated ones in the text flow', async () => {
+    const html = await processPage(wikipediaPage({
+      content: [
+        '<table class="wikitable sortable"><tr><td>wide</td></tr></table>',
+        '<table class="wikitable floatright"><tr><td>floated</td></tr></table>',
+        '<table class="wikitable infobox float-right"><tr><td>box</td></tr></table>',
+        '<table class="wikitable" style="float: left"><tr><td>styled</td></tr></table>',
+      ].join(''),
+    }));
+
+    expect(html).toContain('<div class="wl-table"><table class="wikitable sortable"><tr><td>wide</td></tr></table></div>');
+    expect(html.match(/class="wl-table"/g)).toHaveLength(1);
+  });
+
+  test('processHtml() strips scripts, frames, and event handlers', async () => {
+    const html = await processPage(wikipediaPage({
+      content: '<a href="/wiki/Foo" onClick="evil()">Foo</a><div onload="evil()"></div><script>bad()</script><iframe src="https://evil.test"></iframe><object data="x"></object><embed src="x"><base href="https://evil.test/">',
+    }));
+
+    for(const removed of ['onClick', 'onload', '<script', '<iframe', '<object', '<embed', '<base']) {
+      expect(html).not.toContain(removed);
+    }
+    expect(html).toContain('<a href="/wiki/Foo?lang=en">Foo</a>');
+  });
+
+  test('processHtml() rewrites links, forms, and media URLs in the article', async () => {
+    const html = await processPage(wikipediaPage({
+      content: [
+        '<form action="/w/index.php"></form>',
+        '<a href="https://en.wikipedia.org/wiki/Bar?oldid=2#History">Bar</a>',
+        '<map><area href="https://en.wikipedia.org/wiki/Baz"></map>',
+        '<img src="//upload.wikimedia.org/wikipedia/commons/Foo.png">',
+        '<img src="https://thumb.wikimedia.org/wikipedia/commons/thumb/8/87/Foo.svg/40px-Foo.svg.png?utm_source=en.wikipedia.org&amp;utm_campaign=parser&amp;utm_content=thumbnail">',
+        '<img src="https://maps.wikimedia.org/map.png">',
+        '<a href="https://www.wikidata.org/wiki/Q1">Q1</a>',
+      ].join(''),
+    }));
+
+    expect(html).toContain('<form action="/w/index.php"><input type="hidden" name="_csrf" value="csrf-token"><input type="hidden" name="lang" value="en"></form>');
+    expect(html).toContain('href="/wiki/Bar?oldid=2&lang=en#History"');
+    expect(html).toContain('href="/wiki/Baz?lang=en"');
+    expect(html).toContain('src="/media/wikipedia/commons/Foo.png"');
+    expect(html).toContain('src="/media/thumb_wikimedia_org/wikipedia/commons/thumb/8/87/Foo.svg/40px-Foo.svg.png?utm_source=en.wikipedia.org&amp;utm_campaign=parser&amp;utm_content=thumbnail"');
+    expect(html).toContain('src="/media/maps_wikimedia_org/map.png"');
+    expect(html).toContain('href="/wiki/Q1"');
   });
 
   test('processHtml() reports invalid HTML and Redis write failures', async () => {
@@ -804,12 +864,6 @@ describe('Utils factory', () => {
     logSpy.mockRestore();
   });
 
-  test('customLogos() returns localized logo paths only for valid languages', () => {
-    expect(utils.customLogos('/static/images/mobile/copyright/wikipedia-wordmark-fr.svg', 'fr'))
-      .toContain(path.join('static', 'fr', 'wikipedia-wordmark-fr.svg'));
-    expect(utils.customLogos('/static/images/mobile/copyright/wikipedia-wordmark-nope.svg', 'nope')).toBe(false);
-  });
-
   test('handleWikiPage() sends cached processed HTML with user mods', async () => {
     const req = {
       originalUrl: '/wiki/Foo?lang=fr&oldid=1',
@@ -825,9 +879,10 @@ describe('Utils factory', () => {
     await utils.handleWikiPage(req, res, '/wiki/');
 
     expect(utils.download).toHaveBeenCalledWith('https://fr.wikipedia.org/wiki/Foo', 'oldid=1&useskin=vector');
-    expect(utils.applyUserMods).toHaveBeenCalledWith('<html></html>', 'dark', 'fr', true, '/wiki/Foo?lang=fr&oldid=1');
-    expect(res.setHeader).toHaveBeenCalledWith('Vary', 'Sec-CH-UA-Mobile, User-Agent, X-Wikiless-Device, Cookie');
-    expect(res.setHeader).toHaveBeenCalledWith('X-Wikiless-Device', 'mobile');
+    expect(utils.applyUserMods).toHaveBeenCalledWith('<html></html>', 'dark');
+    // One responsive page for every device: only cookies change the response.
+    expect(res.setHeader).toHaveBeenCalledWith('Vary', 'Cookie');
+    expect(res.setHeader).not.toHaveBeenCalledWith('X-Wikiless-Device', expect.anything());
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'public, max-age=0, s-maxage=3600');
     expect(res.send).toHaveBeenCalledWith('MODDED');
   });
@@ -844,7 +899,6 @@ describe('Utils factory', () => {
 
     await utils.handleWikiPage(req, res, '/wiki/');
 
-    expect(res.setHeader).toHaveBeenCalledWith('X-Wikiless-Device', 'desktop');
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
   });
 
@@ -948,7 +1002,7 @@ describe('Utils factory', () => {
     const result = await utils.processHtml(
       {
         url: 'https://en.wikipedia.org/w/index.php?title=Foo&action=history&useskin=vector',
-        html: '<html><head></head><body><nav id="p-personal"><ul class="vector-menu-content-list"></ul></nav></body></html>',
+        html: '<html><head></head><body><p>History</p></body></html>',
       },
       'https://en.wikipedia.org/w/index.php',
       'title=Foo&action=history&lang=en',
@@ -969,5 +1023,34 @@ describe('Utils factory', () => {
 
     expect(html).toContain('action="/preferences?back=%2Fwiki%2FFoo%3Flang%3Den"');
     expect(html).toContain('<input type="hidden" name="_csrf" value="csrf-token">');
+  });
+
+  test.each([
+    ['dark', 'night', 'dark'],
+    ['white', 'day', 'white'],
+    [undefined, 'os', ''],
+  ])('preferencesPage() shows and applies the %s theme', (theme, mode, selected) => {
+    const html = utils.preferencesPage({ cookies: { default_lang: 'de', theme }, query: {} });
+
+    expect(html).toContain(`class="client-nojs skin-theme-clientpref-${mode}"`);
+    expect(html).toContain(`<option value="${selected}" selected>`);
+    expect(html.match(/<option value="(|white|dark)" selected>/g)).toHaveLength(1);
+    expect(html).toContain('<option value="de" selected>');
+    expect(html).toContain('<a class="wl-brand" href="/?lang=de">');
+  });
+
+  test('aboutPage() shows static/about.html inside the page shell', async () => {
+    const source = await fs.readFile(path.join(__dirname, '../static/about.html'), 'utf8');
+    const html = await utils.aboutPage({ cookies: { theme: 'dark' }, query: {} });
+
+    expect(html).toContain('class="client-nojs skin-theme-clientpref-night"');
+    expect(html).toContain('<link rel="stylesheet" href="/wikiless.css?v=');
+    expect(html).toContain('<header class="wl-header">');
+    expect(html).toContain(`<title>${source.match(/<title>([^<]*)<\/title>/)[1]}</title>`);
+    expect(html).toContain(source.match(/<h1>[^<]*<\/h1>/)[0]);
+    // Crawler directives of the original document are kept.
+    for(const meta of source.match(/<meta name="(?!viewport)[^>]*>/g)) {
+      expect(html).toContain(meta);
+    }
   });
 });
