@@ -1,4 +1,10 @@
-module.exports = function(redis, gotClient = null) {
+module.exports = function Utils(redis, gotClient = null) {
+  // Called without `new`, `this` would be the global object and every helper
+  // below would become a global.
+  if(!(this instanceof Utils)) {
+    return new Utils(redis, gotClient)
+  }
+
   const config = require('../wikiless.config')
   const parser = require('node-html-parser')
   const fs = require('fs').promises
@@ -9,11 +15,14 @@ module.exports = function(redis, gotClient = null) {
   const { promisify } = require('util')
   const pipeline = promisify(stream.pipeline)
   const mobileThemeVersion = '4'
-  const wikipediaPageCacheVersion = '2'
+  const wikipediaPageCacheVersion = '3'
 
   let _got = gotClient;
   let proxyAgentsPromise = null;
   let wikipediaBackoffUntil = 0;
+  // Downloads in progress, keyed by cache file, so that concurrent requests
+  // for one file share a single upstream request and temp file.
+  const mediaDownloads = new Map();
 
   function retryAfterMilliseconds(value, now = Date.now()) {
     if(value === undefined || value === null || value === '') {
@@ -298,6 +307,30 @@ module.exports = function(redis, gotClient = null) {
     return lang
   }
 
+  // Wikipedia answers "Download as PDF" with a redirect to its REST API.
+  function pdfRedirectUrl(response, requestUrl) {
+    const location = response?.headers?.location
+    if(!location || !(response.statusCode >= 300 && response.statusCode < 400)) {
+      return null
+    }
+
+    let target
+    try {
+      target = new URL(location, response.url || requestUrl)
+    } catch(err) {
+      return null
+    }
+
+    if(!target.hostname.endsWith('.wikipedia.org') || !target.pathname.startsWith('/api/rest_v1/page/pdf/')) {
+      return null
+    }
+    return target.href
+  }
+
+  function isHtmlContentType(contentType) {
+    return /^\s*(text\/html|application\/xhtml\+xml)\s*(;|$)/i.test(contentType)
+  }
+
   function wikipediaPageCacheKey(url) {
     return `wikiless:page:v${wikipediaPageCacheVersion}:${url}`
   }
@@ -413,15 +446,32 @@ module.exports = function(redis, gotClient = null) {
     }
   
     try {
-      const { body } = await _got(url, await gotOptionsForUrl(u, {
+      const response = await _got(url, await gotOptionsForUrl(u, {
         headers: { 'User-Agent': UA },
         timeout: { request: 10000 },
         // A 429 is shared state for this upstream, not a reason for every
         // incoming request to independently retry it several times.
-        retry: { limit: 0 }
+        retry: { limit: 0 },
+        // A PDF is binary and belongs to the media proxy. Hand the redirect
+        // back to the caller instead of downloading it as a wiki page.
+        followRedirect: (redirect) => !pdfRedirectUrl(redirect, url)
       }));
+
+      const pdfUrl = pdfRedirectUrl(response, url)
+      if(pdfUrl) {
+        return { success: false, reason: 'REDIRECT', url: pdfUrl }
+      }
+
+      // /w/ also serves raw wikitext, JSON and other formats. Only rendered
+      // pages may be processed, cached and sent to browsers as HTML.
+      const contentType = response.headers?.['content-type']
+      if(contentType && !isHtmlContentType(contentType)) {
+        console.error('Refusing %s: unsupported content-type=%s', url, contentType)
+        return { success: false, reason: 'UNSUPPORTED_CONTENT_TYPE', statusCode: 404 }
+      }
+
       console.log('Fetched %s from Wikipedia.', url);
-      return { success: true, html: body, processed: false, url, cacheKey };
+      return { success: true, html: response.body, processed: false, url, cacheKey };
     } catch (err) {
       const status = err.response?.statusCode ?? 'NO_RESPONSE';
       const retryAfterHeader = err.response?.headers?.['retry-after']
@@ -684,7 +734,7 @@ module.exports = function(redis, gotClient = null) {
             <a href="/about">About</a>
           </li>
           <li>
-            <a href="/preferences?back=${url.split('wikipedia.org')[1]}">Preferences</a>
+            <a href="/preferences?back=${encodeURIComponent(url.split('wikipedia.org')[1])}">Preferences</a>
           </li>
 
         `
@@ -774,7 +824,7 @@ module.exports = function(redis, gotClient = null) {
     return { success: false, reason: 'INVALID_HTML' }
   }
 
-  this.proxyMedia = async (req, wiki_domain='') => {
+  this.proxyMedia = async (req, wiki_domain='', options = {}) => {
     const requestPath = mediaRequestPath(req)
     let params = mediaRequestSearch(req)
     if(!params) {
@@ -802,7 +852,8 @@ module.exports = function(redis, gotClient = null) {
         path = path.filePath
         break;
       case '/api/rest_v1/page/pdf':
-        const lang = req.query.lang || req.cookies.default_lang || config.default_lang
+        // Becomes part of the upstream hostname, so it has to be a known edition.
+        const lang = this.mapToWikiSubdomain(this.getLang(req))
         const pdfPath = normalizeMediaPathFromRequest(`/api/${lang}${wiki_domain}/${req.params.page}`)
         if(!pdfPath) return { success: false, reason: 'INVALID_MEDIA_PATH' }
         domain = `${lang}.wikipedia.org`
@@ -823,7 +874,7 @@ module.exports = function(redis, gotClient = null) {
         path = path.filePath
     }
     const url = new URL(`https://${domain}${wikimedia_path}`)
-    const file = await this.saveFile(url, path, req)
+    const file = await this.saveFile(url, path, req, options)
 
     if(file.success === true) {
       return { success: true, path: file.path }
@@ -831,7 +882,13 @@ module.exports = function(redis, gotClient = null) {
     return file
   }
 
-  this.saveFile = async (url, file_path, req = null) => {
+  // True when the requested media can be served without contacting Wikimedia.
+  this.isMediaCached = async (req, wiki_domain='') => {
+    const media = await this.proxyMedia(req, wiki_domain, { cachedOnly: true })
+    return media.success === true
+  }
+
+  this.saveFile = async (url, file_path, req = null, { cachedOnly = false } = {}) => {
     if(!this.validMediaUrl(url)) {
       return { success: false, reason: 'INVALID_MEDIA_URL' }
     }
@@ -853,8 +910,6 @@ module.exports = function(redis, gotClient = null) {
     if(relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
       return { success: false, reason: 'INVALID_MEDIA_PATH' }
     }
-    const path_without_filename = path.dirname(path_with_filename)
-    const temp_path = `${path_with_filename}.download`
     const options = await gotOptionsForUrl(url, { headers: mediaRequestHeaders.call(this, url, req) })
 
     try {
@@ -869,6 +924,10 @@ module.exports = function(redis, gotClient = null) {
       }
     }
 
+    if(cachedOnly) {
+      return { success: false, reason: 'NOT_CACHED' }
+    }
+
     if(wikipediaBackoffUntil > Date.now()) {
       return {
         success: false,
@@ -877,6 +936,19 @@ module.exports = function(redis, gotClient = null) {
         retryAfter: backoffSeconds()
       }
     }
+
+    let download = mediaDownloads.get(path_with_filename)
+    if(!download) {
+      download = downloadMediaFile(fetch_url, options, path_with_filename)
+        .finally(() => mediaDownloads.delete(path_with_filename))
+      mediaDownloads.set(path_with_filename, download)
+    }
+    return download
+  }
+
+  async function downloadMediaFile(fetch_url, options, path_with_filename) {
+    const path_without_filename = path.dirname(path_with_filename)
+    const temp_path = `${path_with_filename}.download`
 
     if (!_got) {
       const mod = await import('got');
@@ -1143,10 +1215,23 @@ module.exports = function(redis, gotClient = null) {
     return config.default_lang
   }
   
+  const languageDisplayNames = new Map()
+
   // Return the language name in its own locale when possible (e.g. 'zh' -> '中文')
   this.getLanguageDisplayName = (code) => {
     if(!code) return code
 
+    // Creating Intl.DisplayNames is slow, and every unknown `lang` value and
+    // every preferences page looks up the name of all editions.
+    if(!languageDisplayNames.has(code)) {
+      const name = languageDisplayName(code)
+      if(!this.validLang(code)) return name
+      languageDisplayNames.set(code, name)
+    }
+    return languageDisplayNames.get(code)
+  }
+
+  function languageDisplayName(code) {
     // special mapping for Chinese variants as requested
     const specialMap = {
       'zh': '中文',

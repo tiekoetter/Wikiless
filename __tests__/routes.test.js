@@ -14,6 +14,7 @@ jest.mock('../src/utils.js', () => {
     return {
       handleWikiPage: jest.fn((req, res, prefix) => res.status(200).send(`HANDLED_${prefix}`)),
       proxyMedia:     jest.fn(async () => ({ success: true, path: 'DUMMY_PATH' })),
+      isMediaCached:  jest.fn(async () => false),
       preferencesPage:jest.fn(() => '<html>PREFERENCES</html>'),
       customLogos:    jest.fn(() => false),
       wikilessLogo:   jest.fn(() => 'LOGO_PATH'),
@@ -54,6 +55,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   utils.handleWikiPage.mockImplementation((req, res, prefix) => res.status(200).send(`HANDLED_${prefix}`));
   utils.proxyMedia.mockImplementation(async () => ({ success: true, path: 'DUMMY_PATH' }));
+  utils.isMediaCached.mockImplementation(async () => false);
   utils.preferencesPage.mockImplementation((req) => `<html>PREFERENCES<input type="hidden" name="_csrf" value="${req.csrfToken()}"></html>`);
   utils.customLogos.mockImplementation(() => false);
   utils.wikilessLogo.mockImplementation(() => 'LOGO_PATH');
@@ -88,6 +90,27 @@ describe('Routes wiring', () => {
     expect(res.headers['set-cookie'].join(' ')).toMatch(/default_lang=fr/);
     expect(utils.preferencesPage.mock.calls[0][0].cookies.theme).toBe('dark');
     expect(utils.preferencesPage.mock.calls[0][0].cookies.default_lang).toBe('fr');
+  });
+
+  it('query preference override cookies last a year', async () => {
+    const res = await request(app).get('/preferences?theme=dark&default_lang=fr');
+    for(const cookie of res.headers['set-cookie']) {
+      expect(cookie).toMatch(/Max-Age=31536000;/);
+      expect(cookie).toMatch(/HttpOnly/);
+      expect(cookie).toMatch(/SameSite=Lax/);
+    }
+  });
+
+  it.each([
+    'theme=a&theme=b',
+    'default_lang=a&default_lang=b',
+    'theme[x]=1&default_lang[y]=2',
+    `theme=${'a'.repeat(65)}`,
+  ])('ignores malformed preference override %s', async (query) => {
+    const res = await request(app).get(`/preferences?${query}`);
+    expect(res.status).toBe(200);
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(utils.preferencesPage.mock.calls[0][0].cookies).toEqual({ theme: 'auto', default_lang: 'en' });
   });
 
   it('GET /about -> sendFile about.html', async () => {
@@ -169,6 +192,20 @@ describe('Routes wiring', () => {
     expect(utils.proxyMedia).toHaveBeenCalledWith(expect.any(Object), 'wikimedia.org/api/rest_v1/media');
   });
 
+  it('GET /media/* rate limits uncached media only', async () => {
+    const statuses = async (path) => {
+      const seen = new Set();
+      for(let i = 0; i < 125; i++) {
+        seen.add((await request(app).get(path)).status);
+      }
+      return [...seen];
+    };
+
+    utils.isMediaCached.mockImplementation(async (req, domain) => domain === 'thumb.wikimedia.org');
+    expect(await statuses('/media/thumb_wikimedia_org/wikipedia/commons/thumb/Foo.png')).toEqual([200]);
+    expect(await statuses('/media/wikipedia/commons/Foo.png')).toEqual([200, 429]);
+  });
+
   it('GET /media/* returns 502 when upstream fetching fails', async () => {
     utils.proxyMedia.mockResolvedValueOnce({ success: false, reason: 'SAVEFILE_ERROR' });
     const res = await request(app).get('/media/missing.png');
@@ -226,6 +263,27 @@ describe('Routes wiring', () => {
     const ck = res.headers['set-cookie'].join(' ');
     expect(ck).toMatch(/theme=dark/);
     expect(ck).toMatch(/default_lang=fr/);
+  });
+
+  it('POST /preferences stores the Auto theme as an empty cookie', async () => {
+    const csrf = await csrfRequest();
+    const res = await request(app)
+      .post('/preferences')
+      .send(`theme=&default_lang=de&_csrf=${csrf.token}`);
+    expect(res.status).toBe(302);
+    const ck = res.headers['set-cookie'].join(' ');
+    expect(ck).toMatch(/theme=;/);
+    expect(ck).toMatch(/default_lang=de;/);
+  });
+
+  it('POST /preferences ignores non-string preference values', async () => {
+    const csrf = await csrfRequest();
+    const res = await request(app)
+      .post('/preferences?back=/xyz')
+      .send(`theme[]=a&theme[]=b&default_lang[k]=v&_csrf=${csrf.token}`);
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe('/xyz');
+    expect(res.headers['set-cookie']).toBeUndefined();
   });
 
   it('POST /preferences accepts encoded safe redirect paths', async () => {
@@ -296,6 +354,16 @@ describe('Routes wiring', () => {
     );
   });
 
+  it('GET /wiki/:page with several slashes keeps the whole title', async () => {
+    const res = await request(app).get('/wiki/Wikipedia:Manual_of_Style/Dates_and_numbers/Archive_1');
+    expect(res.status).toBe(200);
+    expect(res.text).toBe('HANDLED_/wiki/');
+    expect(utils.handleWikiPage.mock.calls[0][0].params).toMatchObject({
+      page: 'Wikipedia:Manual_of_Style',
+      sub_page: 'Dates_and_numbers/Archive_1',
+    });
+  });
+
   it('GET /wiki/File:* redirects to the commons media path', async () => {
     const fileName = 'Example:One.jpg';
     const hash = crypto.createHash('md5').update(fileName, 'utf8').digest('hex');
@@ -313,6 +381,7 @@ describe('Routes wiring', () => {
     expect(utils.handleWikiPage).toHaveBeenCalledWith(
       expect.any(Object), expect.any(Object), '/wiki/Map'
     );
+    expect(utils.handleWikiPage.mock.calls[0][0].params[0]).toBe('4/1/2');
   });
 
   it('GET /api/rest_v1/page/pdf/:page downloads proxied PDF', async () => {
@@ -332,6 +401,23 @@ describe('Routes wiring', () => {
     const res = await request(app).get('/zh-min-nan/Foo');
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/wiki/Foo?lang=zh-min-nan');
+  });
+
+  it.each([
+    ['/zh-tw/Foo', '/wiki/Foo?lang=zh&variant=zh-tw'],
+    ['/zh-TW/AC/DC', '/wiki/AC/DC?lang=zh&variant=zh-tw'],
+    ['/zh/%E6%B0%B4', '/wiki/%E6%B0%B4?lang=zh'],
+    ['/zh-cn', '/?lang=zh&variant=zh-cn'],
+    ['/zh-hans/', '/?lang=zh&variant=zh-hans'],
+  ])('GET %s redirects to the zh edition as %s', async (path, location) => {
+    const res = await request(app).get(path);
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe(location);
+  });
+
+  it('GET /zh* does not capture unrelated paths', async () => {
+    const res = await request(app).get('/zhongguo');
+    expect(res.status).toBe(404);
   });
 
   it('GET / -> handleWikiPage with root prefix', async () => {
@@ -359,6 +445,22 @@ describe('Routes wiring', () => {
       .send(`page=Foo&lang=fr&_csrf=${csrf.token}`);
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/w/index.php?title=Special%3ADownloadAsPdf&page=Foo&action=redirect-to-electron&lang=fr');
+  });
+
+  it('POST DownloadAsPdf encodes the page and language parameters', async () => {
+    const csrf = await csrfRequest();
+    const res = await request(app)
+      .post('/wiki/Special:DownloadAsPdf')
+      .send(`page=${encodeURIComponent('AT&T&action=raw')}&lang=${encodeURIComponent('fr&useskin=x')}&_csrf=${csrf.token}`);
+    expect(res.status).toBe(302);
+    const location = new URL(res.headers.location, 'https://wikiless.local');
+    expect(location.pathname).toBe('/w/index.php');
+    expect([...location.searchParams]).toEqual([
+      ['title', 'Special:DownloadAsPdf'],
+      ['page', 'AT&T&action=raw'],
+      ['action', 'redirect-to-electron'],
+      ['lang', 'fr&useskin=x'],
+    ]);
   });
 
   it('GET /w/:file -> handleWikiPage with /w/', async () => {

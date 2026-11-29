@@ -6,38 +6,65 @@ module.exports = (app, utils) => {
   const {
     customLogos,
     handleWikiPage,
+    isMediaCached,
     preferencesPage,
     proxyMedia,
     wikilessFavicon,
     wikilessLogo,
   } = utils
 
+  function mediaWikiDomain(req) {
+    if(req.url.startsWith('/media/thumb_wikimedia_org/')) {
+      return 'thumb.wikimedia.org'
+    }
+    if(req.url.startsWith('/media/maps_wikimedia_org/')) {
+      return 'maps.wikimedia.org'
+    }
+    if(req.url.startsWith('/media/api/rest_v1/media')) {
+      return 'wikimedia.org/api/rest_v1/media'
+    }
+    return ''
+  }
+
+  // Only uncached media downloads should consume the filesystem/upstream
+  // allowance. A single article can reference more images than the limit.
   const filesystemRateLimit = rateLimit({
     windowMs: 60 * 1000,
     limit: 120,
     standardHeaders: 'draft-8',
-    legacyHeaders: false
+    legacyHeaders: false,
+    skip: (req) => req.url.startsWith('/media') && isMediaCached(req, mediaWikiDomain(req))
   })
 
-  // Cached media is served by express.static before reaching this router. Only
-  // uncached media downloads should consume the filesystem/upstream allowance.
   app.get(/^\/media/, filesystemRateLimit)
 
+  const preferenceCookieOptions = {
+    maxAge: 365 * 24 * 60 * 60 * 1000,
+    httpOnly: true,
+    sameSite: 'lax'
+  }
+
+  // Query strings and form bodies can also carry arrays and objects.
+  function preferenceValue(value) {
+    if(typeof value !== 'string' || value.length > 64) {
+      return null
+    }
+    return value.toLowerCase()
+  }
+
   app.all(/.*/, (req, res, next) => {
-    let themeOverride = req.query.theme
+    const themeOverride = preferenceValue(req.query.theme)
     if(themeOverride) {
-      themeOverride = themeOverride.toLowerCase()
       req.cookies.theme = themeOverride
-      res.cookie('theme', themeOverride, { maxAge: 31536000, httpOnly: true })
+      res.cookie('theme', themeOverride, preferenceCookieOptions)
     } else if(!req.cookies.theme && req.cookies.theme !== '') {
       req.cookies.theme = config.theme
     }
 
-    let langOverride = req.query.default_lang
+    const langOverride = preferenceValue(req.query.default_lang)
     if(langOverride) {
-      langOverride = langOverride.toLowerCase()
       req.cookies.default_lang = langOverride
-      res.cookie('default_lang', langOverride, { maxAge: 31536000, httpOnly: true })
+      res.cookie('default_lang', langOverride, preferenceCookieOptions)
     } else if(!req.cookies.default_lang) {
       req.cookies.default_lang = config.default_lang
     }
@@ -51,20 +78,12 @@ module.exports = (app, utils) => {
     }
 
     if(req.url.startsWith('/media')) {
-      let media
+      const wikiDomain = mediaWikiDomain(req)
+      const media = await (wikiDomain ? proxyMedia(req, wikiDomain) : proxyMedia(req))
       let mime = ''
 
-      if(req.url.startsWith('/media/thumb_wikimedia_org/')) {
-        media = await proxyMedia(req, 'thumb.wikimedia.org')
-      } else if(req.url.startsWith('/media/maps_wikimedia_org/')) {
-        media = await proxyMedia(req, 'maps.wikimedia.org')
-      } else if(req.url.startsWith('/media/api/rest_v1/media')) {
-        media = await proxyMedia(req, 'wikimedia.org/api/rest_v1/media')
-        if(req.url.includes('render/svg/')) {
-          mime = 'image/svg+xml'
-        }
-      } else {
-        media = await proxyMedia(req)
+      if(wikiDomain === 'wikimedia.org/api/rest_v1/media' && req.url.includes('render/svg/')) {
+        mime = 'image/svg+xml'
       }
 
       if(media.success === true) {
@@ -157,10 +176,18 @@ module.exports = (app, utils) => {
   }
 
 
-  app.get('/wiki/:page/:sub_page', (req, res) => {
+  // Has to be registered before the generic sub-page route below.
+  app.get(/^\/wiki\/Special:Map\/(.*)$/, (req, res, next) => {
+    return handleWikiPage(req, res, '/wiki/Map')
+  })
+
+  // Titles may contain any number of slashes, e.g.
+  // /wiki/Wikipedia:Manual_of_Style/Dates_and_numbers/Archive_1
+  app.get('/wiki/:page/*sub_page', (req, res) => {
     if (redirectFilePage(req, res)) {
       return
     }
+    req.params.sub_page = req.params.sub_page.join('/')
     return handleWikiPage(req, res, '/wiki/')
   })
 
@@ -173,10 +200,6 @@ module.exports = (app, utils) => {
 
   app.get('/w/:file', (req, res, next) => {
     return handleWikiPage(req, res, '/w/')
-  })
-
-  app.get(/^\/wiki\/Special:Map\/.*$/, (req, res, next) => {
-    return handleWikiPage(req, res, '/wiki/Map')
   })
 
   app.get('/api/rest_v1/page/pdf/:page', filesystemRateLimit, async (req, res, next) => {
@@ -196,12 +219,26 @@ module.exports = (app, utils) => {
     return res.sendStatus(mediaFailureStatus(media.reason, media.statusCode))
   })
 
-  // handle chinese variants
-  app.get(/^\/zh.*$/, (req, res, next) => {
-    const pathSplit = req.path.split('/')
-    const lang = pathSplit[1]
-    const page = pathSplit[2]
-    return res.redirect(`/wiki/${page}?lang=${lang}`)
+  // Chinese variant paths such as zh.wikipedia.org/zh-tw/Title select a script
+  // variant of the zh edition; they are not language editions of their own.
+  const zhVariants = ['zh', 'zh-hans', 'zh-hant', 'zh-cn', 'zh-hk', 'zh-mo', 'zh-my', 'zh-sg', 'zh-tw']
+
+  app.get(/^\/zh(?:-[a-z-]+)?(?:\/|$)/i, (req, res, next) => {
+    const [code, ...title] = req.path.split('/').slice(1)
+    const variant = code.toLowerCase()
+    const query = new URLSearchParams()
+
+    if(zhVariants.includes(variant)) {
+      query.set('lang', 'zh')
+      if(variant !== 'zh') {
+        query.set('variant', variant)
+      }
+    } else {
+      query.set('lang', variant)
+    }
+
+    const page = title.join('/')
+    return res.redirect(`${page ? `/wiki/${page}` : '/'}?${query}`)
   })
 
   app.get('/', (req, res, next) => {
@@ -238,23 +275,35 @@ module.exports = (app, utils) => {
   }
 
   app.post('/preferences', (req, res) => {
-    const theme = req.body.theme
-    const default_lang = req.body.default_lang
+    const body = req.body || {}
+    const theme = preferenceValue(body.theme)
+    const default_lang = preferenceValue(body.default_lang)
     const back = sanitizeBackRedirect(req.query.back)
 
-    res.cookie('theme', theme, { maxAge: 365 * 24 * 60 * 60 * 1000, httpOnly: true })
-    res.cookie('default_lang', default_lang, { maxAge: 365 * 24 * 60 * 60 * 1000, httpOnly: true })
+    // An empty theme is the "Auto" choice and has to be stored as well.
+    if(theme !== null) {
+      res.cookie('theme', theme, preferenceCookieOptions)
+    }
+    if(default_lang) {
+      res.cookie('default_lang', default_lang, preferenceCookieOptions)
+    }
 
     return res.redirect(back)
   })
 
   app.post(/DownloadAsPdf/, (req, res, next) => {
-    if(!req.body.page) {
+    const body = req.body || {}
+    if(!body.page || typeof body.page !== 'string') {
       return res.redirect('/')
     }
 
-    const lang = req.body.lang || req.cookies.default_lang || config.default_lang
+    const query = new URLSearchParams({
+      title: 'Special:DownloadAsPdf',
+      page: body.page,
+      action: 'redirect-to-electron',
+      lang: String(body.lang || req.cookies.default_lang || config.default_lang)
+    })
 
-    return res.redirect(`/w/index.php?title=Special%3ADownloadAsPdf&page=${req.body.page}&action=redirect-to-electron&lang=${lang}`)
+    return res.redirect(`/w/index.php?${query}`)
   })
 }

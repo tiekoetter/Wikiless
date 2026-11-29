@@ -46,6 +46,13 @@ WIKILESS_HTTP_PROXY=http://proxy.example:3128
 WIKILESS_CONTACT_EMAIL=maintainer@example.com
 ```
 
+## Media cache
+
+Images, map tiles and PDFs fetched from Wikimedia are cached in the `media`
+directory. By default the cache is emptied at startup and every 24 hours.
+Set `CACHE_CONTROL_INTERVAL` to change the interval (in hours), or
+`CACHE_CONTROL=false` to keep cached files until you remove them yourself.
+
 # Contributing
 
 Contributions are welcome! 

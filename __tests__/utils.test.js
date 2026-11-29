@@ -61,6 +61,15 @@ describe('Utils factory', () => {
     };
   }
 
+  test('the factory does not leak helpers onto the global object when called without new', () => {
+    const plain = Utils(fakeRedis);
+
+    expect(plain).not.toBe(globalThis);
+    expect(plain.validLang('en')).toBe(true);
+    expect(globalThis.validLang).toBeUndefined();
+    expect(globalThis.download).toBeUndefined();
+  });
+
   test('download(): missing URL returns proper error', async () => {
     const result = await utils.download('');
     expect(result).toEqual({ success: false, reason: 'MISSING_URL' });
@@ -126,7 +135,7 @@ describe('Utils factory', () => {
 
     const result = await utils.download('https://de.wikipedia.org/wiki/Foo');
 
-    const cacheKey = 'wikiless:page:v2:https://de.wikipedia.org/wiki/Foo?useskin=vector';
+    const cacheKey = 'wikiless:page:v3:https://de.wikipedia.org/wiki/Foo?useskin=vector';
     expect(fakeRedis.get).toHaveBeenCalledWith(cacheKey);
     expect(result).toEqual(expect.objectContaining({
       success: true,
@@ -173,6 +182,72 @@ describe('Utils factory', () => {
     });
     expect(gotClient).toHaveBeenCalledTimes(1);
     logSpy.mockRestore();
+  });
+
+  test('download() hands "Download as PDF" redirects back instead of following them', async () => {
+    const redirect = {
+      statusCode: 302,
+      url: 'https://fr.wikipedia.org/w/index.php?title=Special%3ADownloadAsPdf&page=Foo&action=redirect-to-electron&useskin=vector',
+      headers: { location: '/api/rest_v1/page/pdf/Foo', 'content-type': 'text/html; charset=UTF-8' },
+      body: '',
+    };
+    const gotClient = jest.fn(async () => redirect);
+    utils = new Utils(fakeRedis, gotClient);
+
+    const result = await utils.download(
+      'https://fr.wikipedia.org/w/index.php',
+      'title=Special%3ADownloadAsPdf&page=Foo&action=redirect-to-electron'
+    );
+
+    expect(result).toEqual({
+      success: false,
+      reason: 'REDIRECT',
+      url: 'https://fr.wikipedia.org/api/rest_v1/page/pdf/Foo',
+    });
+
+    const { followRedirect } = gotClient.mock.calls[0][1];
+    expect(followRedirect(redirect)).toBe(false);
+    // Ordinary Wikipedia redirects such as title normalization are still followed.
+    expect(followRedirect({
+      statusCode: 301,
+      url: 'https://fr.wikipedia.org/wiki/foo',
+      headers: { location: 'https://fr.wikipedia.org/wiki/Foo' },
+    })).toBe(true);
+  });
+
+  test.each([
+    'text/x-wiki; charset=UTF-8',
+    'application/json; charset=utf-8',
+    'application/pdf',
+    'text/javascript; charset=UTF-8',
+  ])('download() refuses %s responses', async (contentType) => {
+    const gotClient = jest.fn(async () => ({
+      statusCode: 200,
+      headers: { 'content-type': contentType },
+      body: '<meta http-equiv="refresh" content="0;url=https://evil.test">',
+    }));
+    const logSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    utils = new Utils(fakeRedis, gotClient);
+
+    const result = await utils.download('https://en.wikipedia.org/w/index.php', 'title=User:Evil&action=raw');
+
+    expect(result).toEqual({ success: false, reason: 'UNSUPPORTED_CONTENT_TYPE', statusCode: 404 });
+    logSpy.mockRestore();
+  });
+
+  test('download() accepts rendered HTML pages', async () => {
+    const gotClient = jest.fn(async () => ({
+      statusCode: 200,
+      headers: { 'content-type': 'text/html; charset=UTF-8' },
+      body: '<html></html>',
+    }));
+    utils = new Utils(fakeRedis, gotClient);
+
+    await expect(utils.download('https://en.wikipedia.org/wiki/Foo')).resolves.toEqual(expect.objectContaining({
+      success: true,
+      processed: false,
+      html: '<html></html>',
+    }));
   });
 
   test('download() honors NO_PROXY for matching hosts', async () => {
@@ -352,7 +427,7 @@ describe('Utils factory', () => {
     expect(result.success).toBe(true);
     expect(result.html).toContain('<a href="https://en.wikipedia.org/wiki/Foo?oldid=1">View on Wikipedia</a>');
     expect(result.html).toContain('<a href="/about">About</a>');
-    expect(result.html).toContain('<a href="/preferences?back=/wiki/Foo?oldid=1">Preferences</a>');
+    expect(result.html).toContain('<a href="/preferences?back=%2Fwiki%2FFoo%3Foldid%3D1">Preferences</a>');
     expect(result.html).toContain('<input type="hidden" name="_csrf" value="csrf-token">');
     expect(result.html).toContain('<input type="hidden" name="lang" value="en">');
     expect(result.html).not.toContain('p-wikibase-otherprojects');
@@ -444,6 +519,19 @@ describe('Utils factory', () => {
     expect(utils.saveFile.mock.calls[4][2]).toEqual(expect.objectContaining({ url: '/api/rest_v1/page/pdf/Foo' }));
   });
 
+  test.each(['#', 'en x', 'evil.test/', ['fr', 'de']])('proxyMedia() never builds a PDF host from invalid language %j', async (lang) => {
+    utils.saveFile = jest.fn(async () => ({ success: true, path: 'SAVED' }));
+
+    await utils.proxyMedia({
+      url: '/api/rest_v1/page/pdf/Foo',
+      query: { lang },
+      cookies: {},
+      params: { page: 'Foo' },
+    }, '/api/rest_v1/page/pdf');
+
+    expect(utils.saveFile.mock.calls[0][0].href).toBe('https://en.wikipedia.org/api/rest_v1/page/pdf/Foo');
+  });
+
   test('proxyMedia() preserves encoded Wikimedia thumbnail paths', async () => {
     utils.saveFile = jest.fn(async (url, filePath) => ({ success: true, path: `SAVED:${filePath}:${url.href}` }));
     const encodedPath = '/media/wikipedia/commons/thumb/9/9e/Santa_Mar%C3%ADa_Catedral_-_Chiclayo.jpg/500px-Santa_Mar%C3%ADa_Catedral_-_Chiclayo.jpg';
@@ -458,7 +546,8 @@ describe('Utils factory', () => {
     expect(utils.saveFile).toHaveBeenCalledWith(
       new URL('https://upload.wikimedia.org/wikipedia/commons/thumb/9/9e/Santa_Mar%C3%ADa_Catedral_-_Chiclayo.jpg/500px-Santa_Mar%C3%ADa_Catedral_-_Chiclayo.jpg'),
       '/wikipedia/commons/thumb/9/9e/Santa_María_Catedral_-_Chiclayo.jpg/500px-Santa_María_Catedral_-_Chiclayo.jpg',
-      expect.objectContaining({ url: encodedPath })
+      expect.objectContaining({ url: encodedPath }),
+      {}
     );
   });
 
@@ -507,6 +596,33 @@ describe('Utils factory', () => {
     );
     await expect(fs.readFile(savedPath, 'utf8')).resolves.toBe('image-bytes');
     await expect(fs.stat(`${savedPath}.download`)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  test('isMediaCached() checks the cache without contacting Wikimedia', async () => {
+    const req = { url: '/media/__test__/Cached.png', query: {}, cookies: {}, params: {} };
+
+    await expect(utils.isMediaCached(req)).resolves.toBe(false);
+    expect(mockGotStream).not.toHaveBeenCalled();
+    await expect(fs.stat(path.join(__dirname, '../media/__test__'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+    await expect(utils.proxyMedia(req)).resolves.toMatchObject({ success: true });
+    await expect(utils.isMediaCached(req)).resolves.toBe(true);
+    expect(mockGotStream).toHaveBeenCalledTimes(1);
+  });
+
+  test('saveFile() shares one download between concurrent requests for a file', async () => {
+    const url = new URL('https://upload.wikimedia.org/__test__/Concurrent.png');
+    const savedPath = path.join(__dirname, '../media/__test__/Concurrent.png');
+
+    const results = await Promise.all([
+      utils.saveFile(url, '/__test__/Concurrent.png'),
+      utils.saveFile(url, '/__test__/Concurrent.png'),
+      utils.saveFile(url, '/__test__/Concurrent.png'),
+    ]);
+
+    expect(results).toEqual(Array(3).fill({ success: true, path: savedPath }));
+    expect(mockGotStream).toHaveBeenCalledTimes(1);
+    await expect(fs.readFile(savedPath, 'utf8')).resolves.toBe('image-bytes');
   });
 
   test('saveFile() streams from generated allow-listed upstream URLs', async () => {
@@ -826,6 +942,22 @@ describe('Utils factory', () => {
     await utils.handleWikiPage(req, processFailRes, '/');
     expect(processFailRes.status).toHaveBeenCalledWith(500);
     expect(processFailRes.send).toHaveBeenCalledWith('INVALID_HTML');
+  });
+
+  test('processHtml() keeps the whole current path in the Preferences link', async () => {
+    const result = await utils.processHtml(
+      {
+        url: 'https://en.wikipedia.org/w/index.php?title=Foo&action=history&useskin=vector',
+        html: '<html><head></head><body><nav id="p-personal"><ul class="vector-menu-content-list"></ul></nav></body></html>',
+      },
+      'https://en.wikipedia.org/w/index.php',
+      'title=Foo&action=history&lang=en',
+      'en'
+    );
+
+    const href = result.html.match(/href="(\/preferences[^"]*)"/)[1];
+    expect(new URL(href, 'https://wikiless.local').searchParams.get('back'))
+      .toBe('/w/index.php?title=Foo&action=history&lang=en');
   });
 
   test('preferencesPage() encodes the back path in the form action', () => {
