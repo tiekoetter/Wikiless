@@ -866,6 +866,21 @@ input:where([type="submit"], [type="button"], [type="reset"]):hover {
   margin-inline-start: 3.2em;
 }
 
+/* On small screens the indent is padding, as in Wikipedia's mobile skin.
+   Templates are written against that there: some reset every margin of a
+   box's children, which would move the markers out of the box. */
+@media screen and (max-width: 45em) {
+  .wl-content ul,
+  .wl-content ol {
+    margin-inline-start: 0;
+    padding-inline-start: 1.6em;
+  }
+
+  .wl-content ol {
+    padding-inline-start: 3.2em;
+  }
+}
+
 .wl-content li {
   margin-bottom: 0.1em;
 }
@@ -1406,6 +1421,7 @@ table {
 
 .wl-content ul.mw-search-results {
   margin: 0;
+  padding: 0;
   list-style: none;
 }
 
@@ -1419,6 +1435,7 @@ table {
   flex-wrap: wrap;
   gap: 0 1.25rem;
   margin: 0.5em 0;
+  padding: 0;
   list-style: none;
 }
 
@@ -1455,6 +1472,7 @@ table {
 .wl-content #pagehistory,
 .wl-content .mw-contributions-list {
   margin-inline-start: 0;
+  padding: 0;
   list-style: none;
 }
 
