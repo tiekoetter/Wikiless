@@ -285,12 +285,18 @@ module.exports = (app, utils) => {
   })
 
   app.post(/DownloadAsPdf/, (req, res, next) => {
-    if(!req.body.page) {
+    const body = req.body || {}
+    if(!body.page || typeof body.page !== 'string') {
       return res.redirect('/')
     }
 
-    const lang = req.body.lang || req.cookies.default_lang || config.default_lang
+    const query = new URLSearchParams({
+      title: 'Special:DownloadAsPdf',
+      page: body.page,
+      action: 'redirect-to-electron',
+      lang: String(body.lang || req.cookies.default_lang || config.default_lang)
+    })
 
-    return res.redirect(`/w/index.php?title=Special%3ADownloadAsPdf&page=${req.body.page}&action=redirect-to-electron&lang=${lang}`)
+    return res.redirect(`/w/index.php?${query}`)
   })
 }

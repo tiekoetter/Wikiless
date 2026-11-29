@@ -298,6 +298,30 @@ module.exports = function(redis, gotClient = null) {
     return lang
   }
 
+  // Wikipedia answers "Download as PDF" with a redirect to its REST API.
+  function pdfRedirectUrl(response, requestUrl) {
+    const location = response?.headers?.location
+    if(!location || !(response.statusCode >= 300 && response.statusCode < 400)) {
+      return null
+    }
+
+    let target
+    try {
+      target = new URL(location, response.url || requestUrl)
+    } catch(err) {
+      return null
+    }
+
+    if(!target.hostname.endsWith('.wikipedia.org') || !target.pathname.startsWith('/api/rest_v1/page/pdf/')) {
+      return null
+    }
+    return target.href
+  }
+
+  function isHtmlContentType(contentType) {
+    return /^\s*(text\/html|application\/xhtml\+xml)\s*(;|$)/i.test(contentType)
+  }
+
   function wikipediaPageCacheKey(url) {
     return `wikiless:page:v${wikipediaPageCacheVersion}:${url}`
   }
@@ -413,15 +437,32 @@ module.exports = function(redis, gotClient = null) {
     }
   
     try {
-      const { body } = await _got(url, await gotOptionsForUrl(u, {
+      const response = await _got(url, await gotOptionsForUrl(u, {
         headers: { 'User-Agent': UA },
         timeout: { request: 10000 },
         // A 429 is shared state for this upstream, not a reason for every
         // incoming request to independently retry it several times.
-        retry: { limit: 0 }
+        retry: { limit: 0 },
+        // A PDF is binary and belongs to the media proxy. Hand the redirect
+        // back to the caller instead of downloading it as a wiki page.
+        followRedirect: (redirect) => !pdfRedirectUrl(redirect, url)
       }));
+
+      const pdfUrl = pdfRedirectUrl(response, url)
+      if(pdfUrl) {
+        return { success: false, reason: 'REDIRECT', url: pdfUrl }
+      }
+
+      // /w/ also serves raw wikitext, JSON and other formats. Only rendered
+      // pages may be processed, cached and sent to browsers as HTML.
+      const contentType = response.headers?.['content-type']
+      if(contentType && !isHtmlContentType(contentType)) {
+        console.error('Refusing %s: unsupported content-type=%s', url, contentType)
+        return { success: false, reason: 'UNSUPPORTED_CONTENT_TYPE', statusCode: 404 }
+      }
+
       console.log('Fetched %s from Wikipedia.', url);
-      return { success: true, html: body, processed: false, url, cacheKey };
+      return { success: true, html: response.body, processed: false, url, cacheKey };
     } catch (err) {
       const status = err.response?.statusCode ?? 'NO_RESPONSE';
       const retryAfterHeader = err.response?.headers?.['retry-after']

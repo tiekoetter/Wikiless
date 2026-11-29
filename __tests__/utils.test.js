@@ -175,6 +175,72 @@ describe('Utils factory', () => {
     logSpy.mockRestore();
   });
 
+  test('download() hands "Download as PDF" redirects back instead of following them', async () => {
+    const redirect = {
+      statusCode: 302,
+      url: 'https://fr.wikipedia.org/w/index.php?title=Special%3ADownloadAsPdf&page=Foo&action=redirect-to-electron&useskin=vector',
+      headers: { location: '/api/rest_v1/page/pdf/Foo', 'content-type': 'text/html; charset=UTF-8' },
+      body: '',
+    };
+    const gotClient = jest.fn(async () => redirect);
+    utils = new Utils(fakeRedis, gotClient);
+
+    const result = await utils.download(
+      'https://fr.wikipedia.org/w/index.php',
+      'title=Special%3ADownloadAsPdf&page=Foo&action=redirect-to-electron'
+    );
+
+    expect(result).toEqual({
+      success: false,
+      reason: 'REDIRECT',
+      url: 'https://fr.wikipedia.org/api/rest_v1/page/pdf/Foo',
+    });
+
+    const { followRedirect } = gotClient.mock.calls[0][1];
+    expect(followRedirect(redirect)).toBe(false);
+    // Ordinary Wikipedia redirects such as title normalization are still followed.
+    expect(followRedirect({
+      statusCode: 301,
+      url: 'https://fr.wikipedia.org/wiki/foo',
+      headers: { location: 'https://fr.wikipedia.org/wiki/Foo' },
+    })).toBe(true);
+  });
+
+  test.each([
+    'text/x-wiki; charset=UTF-8',
+    'application/json; charset=utf-8',
+    'application/pdf',
+    'text/javascript; charset=UTF-8',
+  ])('download() refuses %s responses', async (contentType) => {
+    const gotClient = jest.fn(async () => ({
+      statusCode: 200,
+      headers: { 'content-type': contentType },
+      body: '<meta http-equiv="refresh" content="0;url=https://evil.test">',
+    }));
+    const logSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    utils = new Utils(fakeRedis, gotClient);
+
+    const result = await utils.download('https://en.wikipedia.org/w/index.php', 'title=User:Evil&action=raw');
+
+    expect(result).toEqual({ success: false, reason: 'UNSUPPORTED_CONTENT_TYPE', statusCode: 404 });
+    logSpy.mockRestore();
+  });
+
+  test('download() accepts rendered HTML pages', async () => {
+    const gotClient = jest.fn(async () => ({
+      statusCode: 200,
+      headers: { 'content-type': 'text/html; charset=UTF-8' },
+      body: '<html></html>',
+    }));
+    utils = new Utils(fakeRedis, gotClient);
+
+    await expect(utils.download('https://en.wikipedia.org/wiki/Foo')).resolves.toEqual(expect.objectContaining({
+      success: true,
+      processed: false,
+      html: '<html></html>',
+    }));
+  });
+
   test('download() honors NO_PROXY for matching hosts', async () => {
     config.http_proxy = 'http://proxy.example:3128';
     config.no_proxy = '.wikipedia.org';

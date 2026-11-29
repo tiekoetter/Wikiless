@@ -431,6 +431,22 @@ describe('Routes wiring', () => {
     expect(res.headers.location).toBe('/w/index.php?title=Special%3ADownloadAsPdf&page=Foo&action=redirect-to-electron&lang=fr');
   });
 
+  it('POST DownloadAsPdf encodes the page and language parameters', async () => {
+    const csrf = await csrfRequest();
+    const res = await request(app)
+      .post('/wiki/Special:DownloadAsPdf')
+      .send(`page=${encodeURIComponent('AT&T&action=raw')}&lang=${encodeURIComponent('fr&useskin=x')}&_csrf=${csrf.token}`);
+    expect(res.status).toBe(302);
+    const location = new URL(res.headers.location, 'https://wikiless.local');
+    expect(location.pathname).toBe('/w/index.php');
+    expect([...location.searchParams]).toEqual([
+      ['title', 'Special:DownloadAsPdf'],
+      ['page', 'AT&T&action=raw'],
+      ['action', 'redirect-to-electron'],
+      ['lang', 'fr&useskin=x'],
+    ]);
+  });
+
   it('GET /w/:file -> handleWikiPage with /w/', async () => {
     const res = await request(app).get('/w/file.png');
     expect(res.status).toBe(200);
