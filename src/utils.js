@@ -15,7 +15,7 @@ module.exports = function Utils(redis, gotClient = null) {
   const { promisify } = require('util')
   const pipeline = promisify(stream.pipeline)
   const mobileThemeVersion = '4'
-  const wikipediaPageCacheVersion = '2'
+  const wikipediaPageCacheVersion = '3'
 
   let _got = gotClient;
   let proxyAgentsPromise = null;
@@ -734,7 +734,7 @@ module.exports = function Utils(redis, gotClient = null) {
             <a href="/about">About</a>
           </li>
           <li>
-            <a href="/preferences?back=${url.split('wikipedia.org')[1]}">Preferences</a>
+            <a href="/preferences?back=${encodeURIComponent(url.split('wikipedia.org')[1])}">Preferences</a>
           </li>
 
         `

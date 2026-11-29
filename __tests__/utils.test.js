@@ -135,7 +135,7 @@ describe('Utils factory', () => {
 
     const result = await utils.download('https://de.wikipedia.org/wiki/Foo');
 
-    const cacheKey = 'wikiless:page:v2:https://de.wikipedia.org/wiki/Foo?useskin=vector';
+    const cacheKey = 'wikiless:page:v3:https://de.wikipedia.org/wiki/Foo?useskin=vector';
     expect(fakeRedis.get).toHaveBeenCalledWith(cacheKey);
     expect(result).toEqual(expect.objectContaining({
       success: true,
@@ -427,7 +427,7 @@ describe('Utils factory', () => {
     expect(result.success).toBe(true);
     expect(result.html).toContain('<a href="https://en.wikipedia.org/wiki/Foo?oldid=1">View on Wikipedia</a>');
     expect(result.html).toContain('<a href="/about">About</a>');
-    expect(result.html).toContain('<a href="/preferences?back=/wiki/Foo?oldid=1">Preferences</a>');
+    expect(result.html).toContain('<a href="/preferences?back=%2Fwiki%2FFoo%3Foldid%3D1">Preferences</a>');
     expect(result.html).toContain('<input type="hidden" name="_csrf" value="csrf-token">');
     expect(result.html).toContain('<input type="hidden" name="lang" value="en">');
     expect(result.html).not.toContain('p-wikibase-otherprojects');
@@ -942,6 +942,22 @@ describe('Utils factory', () => {
     await utils.handleWikiPage(req, processFailRes, '/');
     expect(processFailRes.status).toHaveBeenCalledWith(500);
     expect(processFailRes.send).toHaveBeenCalledWith('INVALID_HTML');
+  });
+
+  test('processHtml() keeps the whole current path in the Preferences link', async () => {
+    const result = await utils.processHtml(
+      {
+        url: 'https://en.wikipedia.org/w/index.php?title=Foo&action=history&useskin=vector',
+        html: '<html><head></head><body><nav id="p-personal"><ul class="vector-menu-content-list"></ul></nav></body></html>',
+      },
+      'https://en.wikipedia.org/w/index.php',
+      'title=Foo&action=history&lang=en',
+      'en'
+    );
+
+    const href = result.html.match(/href="(\/preferences[^"]*)"/)[1];
+    expect(new URL(href, 'https://wikiless.local').searchParams.get('back'))
+      .toBe('/w/index.php?title=Foo&action=history&lang=en');
   });
 
   test('preferencesPage() encodes the back path in the form action', () => {
