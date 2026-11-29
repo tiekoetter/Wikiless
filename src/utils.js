@@ -14,8 +14,12 @@ module.exports = function Utils(redis, gotClient = null) {
   const stream = require('stream')
   const { promisify } = require('util')
   const pipeline = promisify(stream.pipeline)
-  const mobileThemeVersion = '4'
-  const wikipediaPageCacheVersion = '3'
+  const stylesheetVersion = '1'
+  const wikipediaPageCacheVersion = '4'
+  // Attributes Wikipedia adds for its editors. They make up a large share of
+  // the markup and readers never need them.
+  const editorAttributes = new Set(['data-mw', 'data-parsoid', 'about'])
+  const generatedId = /^mw[A-Za-z0-9_][A-Za-z0-9_-]{1,4}$/
 
   let _got = gotClient;
   let proxyAgentsPromise = null;
@@ -569,136 +573,104 @@ module.exports = function Utils(redis, gotClient = null) {
     return `${target.pathname}${target.search}${target.hash}`
   }
 
-  this.applyUserMods = (data, theme, lang, isMobile=false, currentPath='/') => {
+  const icons = {
+    search: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m13.2 12 4.4 4.4-1.2 1.2-4.4-4.4a7 7 0 1 1 1.2-1.2ZM8 13.3A5.3 5.3 0 1 0 8 2.7a5.3 5.3 0 0 0 0 10.6Z"/></svg>',
+    languages: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2a7.8 7.8 0 1 0 0 15.6 7.8 7.8 0 0 0 0-15.6Zm-7.6 7.8h15.2M10 2.2c-2.7 2.9-2.7 12.7 0 15.6m0-15.6c2.7 2.9 2.7 12.7 0 15.6"/></svg>'
+  }
+
+  // The page shell shared by wiki pages, the preferences and the about page.
+  // `main` and `footer` are trusted HTML, everything else is escaped here.
+  function renderDocument({ title, lang, htmlLang = 'en', dir = 'ltr', bodyClass = '', searchLabel = 'Search Wikipedia', wikipediaUrl = '', backPath = '/', head = '', main, footer = '' }) {
+    const escapedLang = escapeHtmlAttribute(lang)
+    const escapedSearchLabel = escapeHtmlAttribute(searchLabel)
+
+    return `<!DOCTYPE html>
+<html lang="${escapeHtmlAttribute(htmlLang)}" dir="${dir === 'rtl' ? 'rtl' : 'ltr'}" class="client-nojs skin-theme-clientpref-os">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtmlAttribute(title)}</title>
+<link rel="stylesheet" href="/wikiless.css?v=${stylesheetVersion}">
+<link rel="icon" href="/wikiless-favicon.ico">
+${head}</head>
+<body class="${escapeHtmlAttribute(bodyClass)}">
+<header class="wl-header">
+<div class="wl-header-inner">
+<a class="wl-brand" href="/?lang=${encodeURIComponent(lang)}"><img src="/wikiless-favicon.ico" alt="" width="32" height="32"><span>Wikiless</span></a>
+<form class="wl-search" action="/w/index.php" method="get" role="search">
+<input type="search" name="search" placeholder="${escapedSearchLabel}" aria-label="${escapedSearchLabel}" autocomplete="off" autocapitalize="none" spellcheck="false">
+<input type="hidden" name="lang" value="${escapedLang}">
+<button type="submit" aria-label="${escapedSearchLabel}">${icons.search}</button>
+</form>
+<nav class="wl-nav" aria-label="Wikiless">
+${wikipediaUrl ? `<a href="${escapeHtmlAttribute(wikipediaUrl)}">View on Wikipedia</a>` : ''}
+<a href="/about">About</a>
+<a href="/preferences?back=${encodeURIComponent(backPath)}">Preferences</a>
+</nav>
+</div>
+</header>
+${main}
+${footer ? `<footer class="wl-footer">${footer}</footer>` : ''}
+</body>
+</html>`
+  }
+
+  function menuHtml(className, label, count, items) {
+    return `<details class="wl-menu ${className}"><summary>${className === 'wl-languages' ? icons.languages : ''}<span class="wl-menu-label">${label}</span>${count ? `<span class="wl-menu-count">${count}</span>` : ''}</summary><ul>${items.join('')}</ul></details>`
+  }
+
+  // Turns the <li> of a Wikipedia menu into a plain link item. Only links to
+  // other languages keep their tooltip; elsewhere it advertises keyboard
+  // shortcuts that need Wikipedia's scripts.
+  function linkItemHtml(item) {
+    const link = item.querySelector('a')
+    if(!link || !link.getAttribute('href')) {
+      return ''
+    }
+
+    const classes = ['selected', 'new'].filter((name) => item.classList.contains(name) || link.classList.contains(name))
+    const attributes = (link.getAttribute('hreflang') ? ['lang', 'hreflang', 'title'] : [])
+      .filter((name) => link.getAttribute(name))
+      .map((name) => ` ${name}="${escapeHtmlAttribute(link.getAttribute(name))}"`)
+      .join('')
+    return `<li${classes.length ? ` class="${classes.join(' ')}"` : ''}><a href="${escapeHtmlAttribute(link.getAttribute('href'))}"${attributes}>${link.innerHTML}</a></li>`
+  }
+
+  function rewriteWikimediaUrls(html) {
+    // replace upload.wikimedia.org with /media
+    const upload_wikimedia_regx = /((https:|http:|)\/\/?upload\.wikimedia\.org)/gm
+    html = html.replace(upload_wikimedia_regx, '/media')
+
+    // replace thumb.wikimedia.org with /media/thumb_wikimedia_org
+    const thumb_wikimedia_regx = /((https:|http:|)\/\/?thumb\.wikimedia\.org)/gm
+    html = html.replace(thumb_wikimedia_regx, '/media/thumb_wikimedia_org')
+
+    // replace maps.wikimedia.org with /media/maps_wikimedia_org
+    const maps_wikimedia_regx = /((https:|http:|)\/\/?maps\.wikimedia\.org)/gm
+    html = html.replace(maps_wikimedia_regx, '/media/maps_wikimedia_org')
+
+    // replace wikimedia.org with /media
+    const wikimedia_regex = /((https:|http:|)\/\/?wikimedia.org)/gm
+    html = html.replace(wikimedia_regex, '/media')
+
+    // replace wiki links
+    const wiki_href_regx = /(href=\"(https:|http:|)\/\/([A-Za-z.-]+\.)?(wikipedia\.org|wikimedia\.org|wikidata\.org|mediawiki\.org))/gm
+    return html.replace(wiki_href_regx, 'href="')
+  }
+
+  this.applyUserMods = (data, theme) => {
     /**
-    * Apply user-specific modifications to the processed HTML.
-    * This includes theme, language, and mobile-specific adjustments.
+    * Apply the visitor's theme to a rendered page. Pages are cached with the
+    * automatic theme; the class names are the ones Wikipedia itself uses, so
+    * the dark mode rules that templates ship with their content apply too.
     */
-
-    // load custom language specific languages
-    let lang_suffix = ''
-    const load_custom_styles = ['de', 'fr', 'ko', 'vi']
-    
-    if(load_custom_styles.includes(lang)) {
-      lang_suffix = '_' + lang
-    }
-
-    const themeMode = theme === 'white' ? 'light' : theme === 'dark' ? 'dark' : 'auto'
-    if (/<html[^>]*\bdata-wikiless-theme=["']/i.test(data)) {
-      data = data.replace(/(<html[^>]*\bdata-wikiless-theme=["'])[^"']*(["'])/i, `$1${themeMode}$2`)
-    } else {
-      data = data.replace(/<html\b/i, `<html data-wikiless-theme="${themeMode}"`)
-    }
-
-    // Vector may provide a desktop-width viewport. Mobile pages must replace it
-    // rather than merely checking whether a viewport tag already exists.
-    const viewportPattern = /<meta\b(?=[^>]*\bname\s*=\s*(?:["']viewport["']|viewport))[^>]*>/i
-    const responsiveViewport = '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
-    if (isMobile && viewportPattern.test(data)) {
-      data = data.replace(viewportPattern, responsiveViewport)
-    } else if (!viewportPattern.test(data)) {
-      data = data.replace('</head>', `${responsiveViewport}\r\n</head>`)
-    }
-
-    if(theme === 'white') {
-      // if the user has chosen the white theme from the preferences
-      data = data.replace('</head>', `<link rel="stylesheet" href="/wikipedia_styles_light${lang_suffix}.css"></head>`)
-    } else if(theme === 'dark') {
-      // if the user has chosen the dark theme from the preferences
-      data = data.replace('</head>', `<link rel="stylesheet" href="/wikipedia_styles_light${lang_suffix}.css">\r\n                                      <link rel="stylesheet" href="/wikipedia_styles_dark${lang_suffix}.css"></head>`)
-    } else {
-      // default, auto theme
-      data = data.replace('</head>', `<link rel="stylesheet" href="/styles${lang_suffix}.css"></head>`)
-    }
-
-    // Mark mobile documents without replacing Wikipedia's existing classes.
-    if (isMobile) {
-      if (!/(?:^|\s)is-mobile(?:\s|$)/.test((data.match(/<html[^>]*\bclass=["']([^"']*)["']/i) || [])[1] || '')) {
-        if (/<html[^>]*\bclass=["']/i.test(data)) {
-          data = data.replace(/(<html[^>]*\bclass=["'])([^"']*)(["'])/i, '$1$2 is-mobile$3')
-        } else {
-          data = data.replace(/<html\b/i, '<html class="is-mobile"')
-        }
-      }
-
-      const safePath = typeof currentPath === 'string' && currentPath.startsWith('/') && !currentPath.startsWith('//')
-        ? currentPath
-        : '/'
-      const encodedLang = encodeURIComponent(lang)
-      const preferencesUrl = `/preferences?back=${encodeURIComponent(safePath)}`
-      const wikipediaUrl = wikipediaPageUrl.call(this, lang, safePath)
-      const mobileHeader = `
-        <header class="wikiless-mobile-header">
-          <a class="wikiless-mobile-brand" href="/?lang=${encodedLang}" aria-label="Wikiless home">
-            <img class="wikiless-mobile-mark" src="/static/favicon/wikipedia.ico" alt="" width="32" height="32" aria-hidden="true">
-            <span class="wikiless-mobile-wordmark">Wikiless</span>
-          </a>
-          <form class="wikiless-mobile-search" action="/w/index.php" method="get" role="search">
-            <label class="wikiless-visually-hidden" for="wikiless-mobile-search-input">Search Wikipedia</label>
-            <input id="wikiless-mobile-search-input" name="search" type="search" placeholder="Search Wikipedia" autocomplete="off">
-            <input name="lang" type="hidden" value="${encodedLang}">
-            <button type="submit" aria-label="Search">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m13.2 12 4.4 4.4-1.2 1.2-4.4-4.4a7 7 0 1 1 1.2-1.2ZM8 13.3A5.3 5.3 0 1 0 8 2.7a5.3 5.3 0 0 0 0 10.6Z"/></svg>
-            </button>
-          </form>
-          <nav class="wikiless-mobile-actions" aria-label="Wikiless">
-            <a href="${escapeHtmlAttribute(wikipediaUrl)}" aria-label="View on Wikipedia">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11.7 2.5h5.8v5.8h-1.7V5.4l-6.2 6.2-1.2-1.2 6.2-6.2h-2.9V2.5ZM4.2 4.2h5V5.8H5.8v8.4h8.4v-3.4h1.6v5H4.2V4.2Z"/></svg>
-              <span class="wikiless-action-label-full">View on Wikipedia</span>
-              <span class="wikiless-action-label-short">Wikipedia</span>
-            </a>
-            <a href="/about" aria-label="About Wikiless">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.7a8.3 8.3 0 1 0 0 16.6 8.3 8.3 0 0 0 0-16.6Zm0 15A6.7 6.7 0 1 1 10 3.3a6.7 6.7 0 0 1 0 13.4ZM9.2 8.3h1.6v5H9.2v-5Zm0-2.5h1.6v1.7H9.2V5.8Z"/></svg>
-              <span>About</span>
-            </a>
-            <a href="${preferencesUrl}" aria-label="Preferences">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.8 1.7h2.4l.4 2a6 6 0 0 1 1.2.7l2-.6L16 5.9l-1.6 1.3c.1.4.2.9.2 1.3s-.1.9-.2 1.3l1.6 1.3-1.2 2.1-2-.6a6 6 0 0 1-1.2.7l-.4 2H8.8l-.4-2a6 6 0 0 1-1.2-.7l-2 .6L4 11.1l1.6-1.3a5 5 0 0 1 0-2.6L4 5.9l1.2-2.1 2 .6a6 6 0 0 1 1.2-.7l.4-2ZM10 6.2a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6Z"/></svg>
-              <span>Preferences</span>
-            </a>
-          </nav>
-        </header>`
-
-      if (!data.includes('class="wikiless-mobile-header"')) {
-        data = data.replace(/(<body\b[^>]*>)/i, `$1${mobileHeader}`)
-      }
-      data = data.replace('</head>', `<link rel="stylesheet" href="/mobile.css?v=${mobileThemeVersion}"></head>`)
-    }
-
-    
-    return data
+    const mode = theme === 'white' ? 'day' : theme === 'dark' ? 'night' : 'os'
+    return data.replace(/(<html\b[^>]*\bclass="[^"]*)skin-theme-clientpref-[a-z]+/i, `$1skin-theme-clientpref-${mode}`)
   }
 
-  this.isMobileRequest = (req = {}) => {
-    const headers = req.headers || {}
-    const header = (name) => {
-      const value = headers[name] ?? headers[name.toLowerCase()]
-      return Array.isArray(value) ? value[0] : value
-    }
-
-    // A reverse proxy may normalize device detection to these two values.
-    const proxyDevice = String(header('x-wikiless-device') || '').trim().toLowerCase()
-    if(proxyDevice === 'mobile') return true
-    if(proxyDevice === 'desktop') return false
-
-    // Chromium sends this low-entropy hint by default. Unlike a physical-device
-    // test, it reflects "Request desktop/mobile site" browser preferences.
-    const mobileHint = String(header('sec-ch-ua-mobile') || '').trim()
-    if(mobileHint === '?1') return true
-    if(mobileHint === '?0') return false
-
-    const ua = String(header('user-agent') || '')
-
-    // Safari's desktop-site mode on iPad identifies itself as Macintosh while
-    // retaining a Mobile build token, so Macintosh must win over that token.
-    if(/Macintosh/i.test(ua)) return false
-
-    return /Android|iPhone|iPad|iPod|Mobile|Tablet|Windows Phone|webOS|BlackBerry/i.test(ua)
-  }
-
-  this.setWikiPageCacheHeaders = (req, res, isMobile) => {
-    res.setHeader('Accept-CH', 'Sec-CH-UA-Mobile')
-    res.setHeader('Vary', 'Sec-CH-UA-Mobile, User-Agent, X-Wikiless-Device, Cookie')
-    res.setHeader('X-Wikiless-Device', isMobile ? 'mobile' : 'desktop')
+  this.setWikiPageCacheHeaders = (req, res) => {
+    // The theme and the default language come from cookies.
+    res.setHeader('Vary', 'Cookie')
 
     // Preference query parameters also set cookies. Never let that transitional
     // response enter a shared cache; the following cookie-only request can be.
@@ -718,95 +690,142 @@ module.exports = function Utils(redis, gotClient = null) {
       if(params) {
         url = `${url}?${params}`
       }
-      const wikipediaUrlPlaceholder = '__WIKILESS_VIEW_ON_WIKIPEDIA__'
-      const wikipediaUrl = wikipediaPageUrl.call(this, lang, url)
 
-      data.html = parser.parse(data.html)
+      const root = parser.parse(data.html)
 
-      // replace default wikipedia top right nav bar links
-      let nav = data.html.querySelector('nav#p-personal .vector-menu-content-list')
-      if(nav) {
-        nav.innerHTML = `
-          <li>
-            <a href="${wikipediaUrlPlaceholder}">View on Wikipedia</a>
-          </li>
-          <li>
-            <a href="/about">About</a>
-          </li>
-          <li>
-            <a href="/preferences?back=${encodeURIComponent(url.split('wikipedia.org')[1])}">Preferences</a>
-          </li>
-
-        `
+      // Nothing from Wikipedia may run or load on its own.
+      for(const element of root.querySelectorAll('script, iframe, object, embed, base, link, meta, .mw-editsection')) {
+        element.remove()
       }
 
       // Keep Wikipedia navigation on Wikiless and preserve the selected
       // language. Wikipedia may emit either root-relative links or absolute
       // links to the current language subdomain.
-      let links = data.html.querySelectorAll('a, area')
+      const linkedIds = new Set()
+      let links = root.querySelectorAll('a, area')
       for(let i = 0; i < links.length; i++) {
         let href = links[i].getAttribute('href')
+        if(href && href.startsWith('#')) {
+          linkedIds.add(href.slice(1))
+        }
         const localHref = localWikipediaHref.call(this, href, lang)
         if(localHref) {
           links[i].setAttribute('href', localHref)
         }
       }
 
+      const elements = root.querySelectorAll('*')
+      for(let i = 0; i < elements.length; i++) {
+        const attributes = elements[i].attributes || {}
+        const attrs = Object.keys(attributes)
+        for(let j = 0; j < attrs.length; j++) {
+          const name = attrs[j].toLowerCase()
+          // JavaScript event handlers, data only Wikipedia's editors use, and
+          // the ids Wikipedia numbers every element with.
+          if(/^on/.test(name) || editorAttributes.has(name) || (name === 'id' && generatedId.test(attributes[attrs[j]]) && !linkedIds.has(attributes[attrs[j]]))) {
+            elements[i].removeAttribute(attrs[j])
+          }
+        }
+      }
+
       // add the lang query param to forms
-      let forms = data.html.querySelectorAll('form')
+      let forms = root.querySelectorAll('form')
       for(let i = 0; i < forms.length; i++) {
         forms[i].insertAdjacentHTML('afterbegin', `<input type="hidden" name="lang" value="${lang}">`)
         if(csrfToken) {
           forms[i].insertAdjacentHTML('afterbegin', `<input type="hidden" name="_csrf" value="${csrfToken}">`)
         }
       }
-      // remove #p-wikibase-otherprojects
-      let wikibase_links = data.html.querySelector('#p-wikibase-otherprojects')
-      if(wikibase_links) {
-        wikibase_links.remove()
+
+      // Only the page itself is taken from Wikipedia's markup. Its sidebars,
+      // banners, toolbars and footer are left behind.
+      const upstreamHtml = root.querySelector('html')
+      const upstreamBody = root.querySelector('body')
+      const heading = root.querySelector('#firstHeading')
+      const content = root.querySelector('#bodyContent') || upstreamBody || root
+
+      for(const element of content.querySelectorAll('#jump-to-nav, .mw-jump-link, .printfooter')) {
+        element.remove()
       }
-      // remove all <script> elements
-      let script_elements = data.html.querySelectorAll('script')
-      for(let i = 0; i < script_elements.length; i++) {
-        script_elements[i].remove()
+
+      let tocHtml = ''
+      const toc = content.querySelector('#toc')
+      const tocList = toc && toc.querySelector('ul')
+      if(tocList) {
+        const tocLabel = toc.querySelector('#mw-toc-heading')
+        tocHtml = `<nav class="wl-toc" aria-labelledby="wl-toc-label"><input type="checkbox" id="wl-toc-toggle" class="wl-toc-toggle"><label for="wl-toc-toggle" id="wl-toc-label">${tocLabel ? tocLabel.innerHTML : 'Contents'}</label>${tocList.toString()}</nav>`
+        toc.remove()
       }
-      // remove all <iframe> elements
-      let iframe_elements = data.html.querySelectorAll('iframe')
-      for(let i = 0; i < iframe_elements.length; i++) {
-        iframe_elements[i].remove()
-      }
-      // remove all JavaScript event attributes
-      const elements = data.html.querySelectorAll('*')
-      for(let i = 0; i < elements.length; i++) {
-        const attrs = Object.keys(elements[i].attributes || {})
-        for(let j = 0; j < attrs.length; j++) {
-          if(/^on/i.test(attrs[j])) {
-            elements[i].removeAttribute(attrs[j])
-          }
+
+      // Wide tables scroll on their own instead of widening the page. Floated
+      // tables are left alone, a wrapper would stop text flowing around them.
+      for(const table of content.querySelectorAll('table.wikitable')) {
+        const floated = /\b(float-?(left|right)|t(left|right)|infobox)\b/.test(table.getAttribute('class') || '') || /float\s*:/i.test(table.getAttribute('style') || '')
+        if(!floated && table.parentNode) {
+          const wrapper = parser.parse('<div class="wl-table"></div>').firstChild
+          table.replaceWith(wrapper)
+          wrapper.appendChild(table)
         }
       }
 
-      data.html = data.html.toString()
-      // replace upload.wikimedia.org with /media
-      const upload_wikimedia_regx = /((https:|http:|)\/\/?upload\.wikimedia\.org)/gm
-      data.html = data.html.replace(upload_wikimedia_regx, '/media')
+      const pageTabs = root.querySelectorAll('#p-associated-pages li').map(linkItemHtml).join('')
+      const viewTabs = root.querySelectorAll('#ca-view, #ca-history, #coll-download-as-rl').map(linkItemHtml).join('')
+      const tabsHtml = pageTabs || viewTabs
+        ? `<nav class="wl-tabs"><ul>${pageTabs}</ul><ul>${viewTabs}</ul></nav>`
+        : ''
 
-      // replace thumb.wikimedia.org with /media/thumb_wikimedia_org
-      const thumb_wikimedia_regx = /((https:|http:|)\/\/?thumb\.wikimedia\.org)/gm
-      data.html = data.html.replace(thumb_wikimedia_regx, '/media/thumb_wikimedia_org')
+      let menusHtml = ''
+      const variants = root.querySelectorAll('#p-variants li').map(linkItemHtml).filter(Boolean)
+      if(variants.length) {
+        const variantsLabel = root.querySelector('#p-variants-label')
+        menusHtml += menuHtml('wl-variants', variantsLabel ? escapeHtmlAttribute(variantsLabel.text.trim()) : 'Variants', 0, variants)
+      }
+      const languages = root.querySelectorAll('#p-lang li.interlanguage-link').map(linkItemHtml).filter(Boolean)
+      if(languages.length) {
+        const languagesLabel = root.querySelector('#p-lang-label')
+        menusHtml += menuHtml('wl-languages', languagesLabel ? escapeHtmlAttribute(languagesLabel.text.trim()) : 'Languages', languages.length, languages)
+      }
 
-      // replace maps.wikimedia.org with /media/maps_wikimedia_org
-      const maps_wikimedia_regx = /((https:|http:|)\/\/?maps\.wikimedia\.org)/gm
-      data.html = data.html.replace(maps_wikimedia_regx, '/media/maps_wikimedia_org')
+      const titleHtml = heading || menusHtml
+        ? `<header class="wl-titlebar">${heading ? rewriteWikimediaUrls(heading.toString()) : ''}${menusHtml}</header>`
+        : ''
 
-      // replace wikimedia.org with /media
-      const wikimedia_regex = /((https:|http:|)\/\/?wikimedia.org)/gm
-      data.html = data.html.replace(wikimedia_regex, '/media')
+      // The licence notice has to stay. Its links are left untouched, they
+      // point to the Wikimedia Foundation rather than to a wiki page.
+      const footerHtml = ['#footer-info-lastmod', '#footer-info-copyright']
+        .map((selector) => root.querySelector(selector))
+        .filter(Boolean)
+        .map((element) => `<p>${element.innerHTML.trim()}</p>`)
+        .join('')
 
-      // replace wiki links
-      const wiki_href_regx = /(href=\"(https:|http:|)\/\/([A-Za-z.-]+\.)?(wikipedia\.org|wikimedia\.org|wikidata\.org|mediawiki\.org))/gm
-      data.html = data.html.replace(wiki_href_regx, 'href="')
-      data.html = data.html.replace(wikipediaUrlPlaceholder, escapeHtmlAttribute(wikipediaUrl))
+      const searchInput = root.querySelector('#searchInput')
+      const title = root.querySelector('title')
+      const bodyClass = ((upstreamBody && upstreamBody.getAttribute('class')) || '')
+        .split(/\s+/)
+        .filter((name) => name && name !== 'skin-vector-legacy')
+        // Templates ship their small-screen and dark mode rules for the
+        // current responsive Wikipedia skin.
+        .concat('skin-vector-2022', 'skin--responsive')
+        .join(' ')
+
+      data.html = renderDocument({
+        title: title ? title.text : 'Wikiless',
+        lang,
+        htmlLang: (upstreamHtml && upstreamHtml.getAttribute('lang')) || lang,
+        dir: upstreamHtml && upstreamHtml.getAttribute('dir'),
+        bodyClass,
+        searchLabel: (searchInput && searchInput.getAttribute('placeholder')) || undefined,
+        wikipediaUrl: wikipediaPageUrl.call(this, lang, url),
+        backPath: url.split('wikipedia.org')[1] || '/',
+        head: `<link rel="canonical" href="${escapeHtmlAttribute(wikipediaPageUrl.call(this, lang, url))}">\n`,
+        main: `<main id="content" class="wl-main mw-body${tocHtml ? ' wl-has-toc' : ''}">
+${titleHtml}
+${tabsHtml}
+${tocHtml}
+<div id="bodyContent" class="wl-content">${rewriteWikimediaUrls(content.innerHTML)}</div>
+</main>`,
+        footer: footerHtml
+      })
 
       try {
         if(redis.isOpen === false) {
@@ -1026,9 +1045,6 @@ module.exports = function Utils(redis, gotClient = null) {
     let page = ''
     let sub_page = ''
 
-    const isMobile = this.isMobileRequest(req)
-    const currentPath = req.originalUrl || req.url || '/'
-
     switch (prefix) {
       case '/wiki/':
         let wiki = 'wiki'
@@ -1102,8 +1118,8 @@ module.exports = function Utils(redis, gotClient = null) {
     }
 
     if(result.processed === true) {
-      this.setWikiPageCacheHeaders(req, res, isMobile)
-      return res.send(this.applyUserMods(result.html, req.cookies.theme, lang, isMobile, currentPath))
+      this.setWikiPageCacheHeaders(req, res)
+      return res.send(this.applyUserMods(result.html, req.cookies.theme))
     }
 
     // wikiless params
@@ -1111,8 +1127,8 @@ module.exports = function Utils(redis, gotClient = null) {
     const csrfToken = typeof req.csrfToken === 'function' ? req.csrfToken() : ''
     const process_html = await this.processHtml(result, url, down_params, lang, req.cookies, csrfToken)
     if(process_html.success === true) {
-      this.setWikiPageCacheHeaders(req, res, isMobile)
-      return res.send(this.applyUserMods(process_html.html.toString(), req.cookies.theme, lang, isMobile, currentPath))
+      this.setWikiPageCacheHeaders(req, res)
+      return res.send(this.applyUserMods(process_html.html.toString(), req.cookies.theme))
     }
     return res.status(500).send(process_html.reason)
   }
@@ -1161,23 +1177,6 @@ module.exports = function Utils(redis, gotClient = null) {
     }
   }
 
-  this.wikilessLogo = () => {
-    const static_path = path.join(__dirname, '../static')
-    return `${static_path}/wikiless-logo.png`
-  }
-
-  this.wikilessFavicon = () => {
-    const static_path = path.join(__dirname, '../static')
-    return `${static_path}/wikiless-favicon.ico`
-  }
-
-  this.customLogos = (url, lang) => {
-    if(this.validLang(lang)) {
-      return path.join(__dirname, '..', 'static', lang, path.basename(url))
-    }
-    return false
-  }
-  
   // Find language code by its display name (reverse of getLanguageDisplayName)
   this.findLangCodeByDisplayName = (name) => {
     if(!name) return null
@@ -1277,53 +1276,55 @@ module.exports = function Utils(redis, gotClient = null) {
     const csrfToken = typeof req.csrfToken === 'function' ? req.csrfToken() : ''
     const csrfInput = csrfToken ? `<input type="hidden" name="_csrf" value="${csrfToken}">` : ''
 
-    const html = `
-      <!DOCTYPE html>
-      <html lang="en">
-        <head>
-          <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1">
-          <link rel="stylesheet" href="/styles.css">
-          <title>Preferences - Wikiless</title>
-        </head>
-        <body>
-          <div id="preferences">
-            <h4>Preferences</h4>
-            <form method="POST" action="/preferences?back=${back}">
-              ${csrfInput}
-              <div class="setting">
-                <div class="label">
-                  <label for="theme">Theme:</label>
-                </div>
-                <div class="option">
-                  <select id="theme" name="theme">
-                    <option value="" ${(!theme ? 'selected' : '')}>Auto</option>
-                    <option value="white" ${(theme === 'white' ? 'selected' : '')}>Light Mode</option>
-                    <option value="dark" ${(theme === 'dark' ? 'selected' : '')}>Dark Mode</option>
-                  </select>
-                </div>
-              </div>
-              <div class="setting">
-                <div class="label">
-                  <label for="default_lang">Default language:</label>
-                  <br>
-                  <small>When you change the default language and visit the Wikiless without the lang parameter in the URL, the page will load with a language from this setting.</small>
-                </div>
-                <div class="option">
-                  ${lang_select}
-                </div>
-              </div>
-              <div class="bottom">
-                <small class="notice">Preferences are stored client-side using cookies without any personal information.</small>
-                <input type="submit" value="Save preferences">
-              </div>
-            </form>
-          </div>
-        </body>
-      </html>
-    `
+    const main = `<main id="content" class="wl-main wl-narrow">
+<header class="wl-titlebar"><h1>Preferences</h1></header>
+<form id="preferences" class="wl-form" method="POST" action="/preferences?back=${back}">
+${csrfInput}
+<div class="wl-field">
+<label for="theme">Theme</label>
+<select id="theme" name="theme">
+<option value="" ${(theme !== 'white' && theme !== 'dark' ? 'selected' : '')}>Automatic</option>
+<option value="white" ${(theme === 'white' ? 'selected' : '')}>Light</option>
+<option value="dark" ${(theme === 'dark' ? 'selected' : '')}>Dark</option>
+</select>
+<p class="wl-hint">Automatic follows the light or dark setting of your browser or device.</p>
+</div>
+<div class="wl-field">
+<label for="default_lang">Default language</label>
+${lang_select}
+<p class="wl-hint">Used when a page is opened without a language in its address.</p>
+</div>
+<p class="wl-hint">Preferences are stored in cookies in your browser and contain no personal information.</p>
+<button type="submit">Save preferences</button>
+</form>
+</main>`
 
-    return html
+    return this.applyUserMods(renderDocument({
+      title: 'Preferences - Wikiless',
+      lang: this.getLang(req),
+      backPath: (req.query && req.query.back) || '/',
+      main
+    }), theme)
+  }
+
+  // static/about.html is a plain HTML document that operators can replace.
+  // Its content is shown inside the same page shell as everything else.
+  this.aboutPage = async (req) => {
+    const source = parser.parse(await fs.readFile(path.join(__dirname, '../static/about.html'), 'utf8'))
+    const title = source.querySelector('title')
+    const body = source.querySelector('body')
+    const head = source.querySelectorAll('head meta[name]')
+      .filter((meta) => meta.getAttribute('name') !== 'viewport')
+      .map((meta) => `${meta.toString()}\n`)
+      .join('')
+
+    return this.applyUserMods(renderDocument({
+      title: title ? title.text : 'About - Wikiless',
+      lang: this.getLang(req),
+      backPath: '/about',
+      head,
+      main: `<main id="content" class="wl-main wl-narrow"><div class="wl-content wl-about">${body ? body.innerHTML : source.toString()}</div></main>`
+    }), req.cookies && req.cookies.theme)
   }
 
   return this

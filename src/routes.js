@@ -1,16 +1,13 @@
 module.exports = (app, utils) => {
   const config = require('../wikiless.config')
-  const path = require('path')
   const crypto = require('crypto')
   const rateLimit = require('express-rate-limit')
   const {
-    customLogos,
+    aboutPage,
     handleWikiPage,
     isMediaCached,
     preferencesPage,
     proxyMedia,
-    wikilessFavicon,
-    wikilessLogo,
   } = utils
 
   function mediaWikiDomain(req) {
@@ -97,40 +94,6 @@ module.exports = (app, utils) => {
         res.setHeader('Retry-After', String(media.retryAfter))
       }
       return res.sendStatus(mediaFailureStatus(media.reason, media.statusCode))
-    }
-
-    if(req.url.startsWith('/static/images/project-logos/') || req.url === '/static/images/mobile/copyright/wikipedia.png' || req.url === '/static/apple-touch/wikipedia.png') {
-      return res.sendFile(wikilessLogo())
-    }
-
-    if(req.url.startsWith('/static/favicon/wikipedia.ico')) {
-      return res.sendFile(wikilessFavicon())
-    }
-
-    if(req.url === '/static/images/footer/wikimedia-button.svg') {
-      return res.sendFile(path.join(__dirname, '../static/images/footer/wikimedia-button.svg'))
-    }
-
-    // custom wikipedia logos for different languages
-    if(req.url.startsWith('/static/images/mobile/copyright/')) { 
-      let custom_lang = ''
-      if(req.url.includes('-en.svg')) {
-        custom_lang = 'en'
-      }
-      if(req.url.includes('-fr.svg')) {
-        custom_lang = 'fr'
-      }
-      if(req.url.includes('-ko.svg')) {
-        custom_lang = 'ko'
-      }
-      if(req.url.includes('-vi.svg')) {
-        custom_lang = 'vi'
-      }
-
-      const custom_logo = customLogos(req.url, custom_lang)
-      if(custom_logo) {
-        return res.sendFile(custom_logo)
-      }
     }
 
     return next()
@@ -245,8 +208,8 @@ module.exports = (app, utils) => {
     return handleWikiPage(req, res, '/')
   })
 
-  app.get('/about', filesystemRateLimit, (req, res, next) => {
-    return res.sendFile(path.join(__dirname, '../static/about.html'))
+  app.get('/about', filesystemRateLimit, async (req, res, next) => {
+    return res.send(await aboutPage(req))
   })
 
   app.get('/preferences', (req, res, next) => {

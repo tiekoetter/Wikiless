@@ -87,3 +87,26 @@ describe('Redis configuration', () => {
     expect(() => require('redis').createClient({ url: redis_url })).not.toThrow()
   })
 })
+
+describe('Theme configuration', () => {
+  const originalTheme = process.env.THEME
+
+  afterEach(() => {
+    if(originalTheme === undefined) {
+      delete process.env.THEME
+    } else {
+      process.env.THEME = originalTheme
+    }
+    jest.resetModules()
+  })
+
+  test('follows the visitor\'s browser unless a theme is configured', () => {
+    delete process.env.THEME
+    jest.resetModules()
+    expect(require('../wikiless.config').theme).toBe('')
+
+    process.env.THEME = 'dark'
+    jest.resetModules()
+    expect(require('../wikiless.config').theme).toBe('dark')
+  })
+})

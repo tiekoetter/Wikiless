@@ -46,6 +46,12 @@ WIKILESS_HTTP_PROXY=http://proxy.example:3128
 WIKILESS_CONTACT_EMAIL=maintainer@example.com
 ```
 
+## Theme
+
+Pages follow the light or dark setting of the visitor's browser or device.
+Visitors can pin either theme on the Preferences page. To pin a theme for
+visitors who have not chosen one, set `THEME=dark` or `THEME=white`.
+
 ## Media cache
 
 Images, map tiles and PDFs fetched from Wikimedia are cached in the `media`
