@@ -7,6 +7,7 @@ const lusca = require('lusca')
 const crypto = require('crypto')
 const fs = require('fs')
 const app = express()
+app.disable('x-powered-by')
 const r = require('redis')
 const bodyParser = require('body-parser')
 
@@ -108,7 +109,8 @@ if(config.redirect_http_to_https) {
 
 app.use(compression())
 app.use(cookieParser())
-app.use(bodyParser.urlencoded({ extended: true, limit: '10mb' }))
+// The only forms are the preferences and "Download as PDF" forms.
+app.use(bodyParser.urlencoded({ extended: true, limit: '32kb' }))
 app.use(lusca.csrf({ impl: csrfTokenImpl }))
 app.use('/static', express.static(path.join(__dirname, '../static')))
 app.use(express.static(path.join(__dirname, '../static')))
@@ -124,7 +126,16 @@ app.use((err, req, res, next) => {
   if(err.statusCode === 403 && /^CSRF token/.test(err.message)) {
     return res.sendStatus(403)
   }
-  return next(err)
+  if(res.headersSent) {
+    return next(err)
+  }
+
+  // Express would otherwise answer with the stack trace outside production.
+  const status = Number.isInteger(err.status) && err.status >= 400 && err.status <= 499 ? err.status : 500
+  if(status === 500) {
+    console.error(`Error while handling ${req.method} ${req.originalUrl}:`, err)
+  }
+  return res.sendStatus(status)
 })
 
 const cacheControl = require('./cache_control.js')

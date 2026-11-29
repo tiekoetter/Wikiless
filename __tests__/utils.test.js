@@ -510,6 +510,19 @@ describe('Utils factory', () => {
     expect(utils.saveFile.mock.calls[4][2]).toEqual(expect.objectContaining({ url: '/api/rest_v1/page/pdf/Foo' }));
   });
 
+  test.each(['#', 'en x', 'evil.test/', ['fr', 'de']])('proxyMedia() never builds a PDF host from invalid language %j', async (lang) => {
+    utils.saveFile = jest.fn(async () => ({ success: true, path: 'SAVED' }));
+
+    await utils.proxyMedia({
+      url: '/api/rest_v1/page/pdf/Foo',
+      query: { lang },
+      cookies: {},
+      params: { page: 'Foo' },
+    }, '/api/rest_v1/page/pdf');
+
+    expect(utils.saveFile.mock.calls[0][0].href).toBe('https://en.wikipedia.org/api/rest_v1/page/pdf/Foo');
+  });
+
   test('proxyMedia() preserves encoded Wikimedia thumbnail paths', async () => {
     utils.saveFile = jest.fn(async (url, filePath) => ({ success: true, path: `SAVED:${filePath}:${url.href}` }));
     const encodedPath = '/media/wikipedia/commons/thumb/9/9e/Santa_Mar%C3%ADa_Catedral_-_Chiclayo.jpg/500px-Santa_Mar%C3%ADa_Catedral_-_Chiclayo.jpg';

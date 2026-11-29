@@ -846,7 +846,8 @@ module.exports = function(redis, gotClient = null) {
         path = path.filePath
         break;
       case '/api/rest_v1/page/pdf':
-        const lang = req.query.lang || req.cookies.default_lang || config.default_lang
+        // Becomes part of the upstream hostname, so it has to be a known edition.
+        const lang = this.mapToWikiSubdomain(this.getLang(req))
         const pdfPath = normalizeMediaPathFromRequest(`/api/${lang}${wiki_domain}/${req.params.page}`)
         if(!pdfPath) return { success: false, reason: 'INVALID_MEDIA_PATH' }
         domain = `${lang}.wikipedia.org`

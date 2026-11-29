@@ -41,6 +41,20 @@ describe('GET /health', () => {
     }
   });
 
+  it('answers request errors without stack traces', async () => {
+    // A malformed escape sequence makes the router throw a URIError.
+    const res = await request(app).get('/wiki/%E0%A4%A');
+    expect(res.statusCode).toBe(400);
+    expect(res.text).toBe('Bad Request');
+    expect(res.headers['x-powered-by']).toBeUndefined();
+  });
+
+  it('rejects oversized form bodies', async () => {
+    const res = await request(app).post('/preferences').send(`theme=${'a'.repeat(64 * 1024)}`);
+    expect(res.statusCode).toBe(413);
+    expect(res.text).toBe('Payload Too Large');
+  });
+
   it('serves /static-prefixed bundled files directly', async () => {
     const res = await request(app).get('/static/images/mobile/copyright/wikipedia-wordmark-en.svg');
     expect(res.statusCode).toBe(200);
