@@ -524,7 +524,8 @@ describe('Utils factory', () => {
     expect(utils.saveFile).toHaveBeenCalledWith(
       new URL('https://upload.wikimedia.org/wikipedia/commons/thumb/9/9e/Santa_Mar%C3%ADa_Catedral_-_Chiclayo.jpg/500px-Santa_Mar%C3%ADa_Catedral_-_Chiclayo.jpg'),
       '/wikipedia/commons/thumb/9/9e/Santa_María_Catedral_-_Chiclayo.jpg/500px-Santa_María_Catedral_-_Chiclayo.jpg',
-      expect.objectContaining({ url: encodedPath })
+      expect.objectContaining({ url: encodedPath }),
+      {}
     );
   });
 
@@ -573,6 +574,33 @@ describe('Utils factory', () => {
     );
     await expect(fs.readFile(savedPath, 'utf8')).resolves.toBe('image-bytes');
     await expect(fs.stat(`${savedPath}.download`)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  test('isMediaCached() checks the cache without contacting Wikimedia', async () => {
+    const req = { url: '/media/__test__/Cached.png', query: {}, cookies: {}, params: {} };
+
+    await expect(utils.isMediaCached(req)).resolves.toBe(false);
+    expect(mockGotStream).not.toHaveBeenCalled();
+    await expect(fs.stat(path.join(__dirname, '../media/__test__'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+    await expect(utils.proxyMedia(req)).resolves.toMatchObject({ success: true });
+    await expect(utils.isMediaCached(req)).resolves.toBe(true);
+    expect(mockGotStream).toHaveBeenCalledTimes(1);
+  });
+
+  test('saveFile() shares one download between concurrent requests for a file', async () => {
+    const url = new URL('https://upload.wikimedia.org/__test__/Concurrent.png');
+    const savedPath = path.join(__dirname, '../media/__test__/Concurrent.png');
+
+    const results = await Promise.all([
+      utils.saveFile(url, '/__test__/Concurrent.png'),
+      utils.saveFile(url, '/__test__/Concurrent.png'),
+      utils.saveFile(url, '/__test__/Concurrent.png'),
+    ]);
+
+    expect(results).toEqual(Array(3).fill({ success: true, path: savedPath }));
+    expect(mockGotStream).toHaveBeenCalledTimes(1);
+    await expect(fs.readFile(savedPath, 'utf8')).resolves.toBe('image-bytes');
   });
 
   test('saveFile() streams from generated allow-listed upstream URLs', async () => {

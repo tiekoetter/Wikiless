@@ -14,6 +14,9 @@ module.exports = function(redis, gotClient = null) {
   let _got = gotClient;
   let proxyAgentsPromise = null;
   let wikipediaBackoffUntil = 0;
+  // Downloads in progress, keyed by cache file, so that concurrent requests
+  // for one file share a single upstream request and temp file.
+  const mediaDownloads = new Map();
 
   function retryAfterMilliseconds(value, now = Date.now()) {
     if(value === undefined || value === null || value === '') {
@@ -815,7 +818,7 @@ module.exports = function(redis, gotClient = null) {
     return { success: false, reason: 'INVALID_HTML' }
   }
 
-  this.proxyMedia = async (req, wiki_domain='') => {
+  this.proxyMedia = async (req, wiki_domain='', options = {}) => {
     const requestPath = mediaRequestPath(req)
     let params = mediaRequestSearch(req)
     if(!params) {
@@ -864,7 +867,7 @@ module.exports = function(redis, gotClient = null) {
         path = path.filePath
     }
     const url = new URL(`https://${domain}${wikimedia_path}`)
-    const file = await this.saveFile(url, path, req)
+    const file = await this.saveFile(url, path, req, options)
 
     if(file.success === true) {
       return { success: true, path: file.path }
@@ -872,7 +875,13 @@ module.exports = function(redis, gotClient = null) {
     return file
   }
 
-  this.saveFile = async (url, file_path, req = null) => {
+  // True when the requested media can be served without contacting Wikimedia.
+  this.isMediaCached = async (req, wiki_domain='') => {
+    const media = await this.proxyMedia(req, wiki_domain, { cachedOnly: true })
+    return media.success === true
+  }
+
+  this.saveFile = async (url, file_path, req = null, { cachedOnly = false } = {}) => {
     if(!this.validMediaUrl(url)) {
       return { success: false, reason: 'INVALID_MEDIA_URL' }
     }
@@ -894,8 +903,6 @@ module.exports = function(redis, gotClient = null) {
     if(relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
       return { success: false, reason: 'INVALID_MEDIA_PATH' }
     }
-    const path_without_filename = path.dirname(path_with_filename)
-    const temp_path = `${path_with_filename}.download`
     const options = await gotOptionsForUrl(url, { headers: mediaRequestHeaders.call(this, url, req) })
 
     try {
@@ -910,6 +917,10 @@ module.exports = function(redis, gotClient = null) {
       }
     }
 
+    if(cachedOnly) {
+      return { success: false, reason: 'NOT_CACHED' }
+    }
+
     if(wikipediaBackoffUntil > Date.now()) {
       return {
         success: false,
@@ -918,6 +929,19 @@ module.exports = function(redis, gotClient = null) {
         retryAfter: backoffSeconds()
       }
     }
+
+    let download = mediaDownloads.get(path_with_filename)
+    if(!download) {
+      download = downloadMediaFile(fetch_url, options, path_with_filename)
+        .finally(() => mediaDownloads.delete(path_with_filename))
+      mediaDownloads.set(path_with_filename, download)
+    }
+    return download
+  }
+
+  async function downloadMediaFile(fetch_url, options, path_with_filename) {
+    const path_without_filename = path.dirname(path_with_filename)
+    const temp_path = `${path_with_filename}.download`
 
     if (!_got) {
       const mod = await import('got');

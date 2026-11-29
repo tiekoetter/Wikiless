@@ -14,6 +14,7 @@ jest.mock('../src/utils.js', () => {
     return {
       handleWikiPage: jest.fn((req, res, prefix) => res.status(200).send(`HANDLED_${prefix}`)),
       proxyMedia:     jest.fn(async () => ({ success: true, path: 'DUMMY_PATH' })),
+      isMediaCached:  jest.fn(async () => false),
       preferencesPage:jest.fn(() => '<html>PREFERENCES</html>'),
       customLogos:    jest.fn(() => false),
       wikilessLogo:   jest.fn(() => 'LOGO_PATH'),
@@ -54,6 +55,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   utils.handleWikiPage.mockImplementation((req, res, prefix) => res.status(200).send(`HANDLED_${prefix}`));
   utils.proxyMedia.mockImplementation(async () => ({ success: true, path: 'DUMMY_PATH' }));
+  utils.isMediaCached.mockImplementation(async () => false);
   utils.preferencesPage.mockImplementation((req) => `<html>PREFERENCES<input type="hidden" name="_csrf" value="${req.csrfToken()}"></html>`);
   utils.customLogos.mockImplementation(() => false);
   utils.wikilessLogo.mockImplementation(() => 'LOGO_PATH');
@@ -188,6 +190,20 @@ describe('Routes wiring', () => {
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/image\/svg\+xml/);
     expect(utils.proxyMedia).toHaveBeenCalledWith(expect.any(Object), 'wikimedia.org/api/rest_v1/media');
+  });
+
+  it('GET /media/* rate limits uncached media only', async () => {
+    const statuses = async (path) => {
+      const seen = new Set();
+      for(let i = 0; i < 125; i++) {
+        seen.add((await request(app).get(path)).status);
+      }
+      return [...seen];
+    };
+
+    utils.isMediaCached.mockImplementation(async (req, domain) => domain === 'thumb.wikimedia.org');
+    expect(await statuses('/media/thumb_wikimedia_org/wikipedia/commons/thumb/Foo.png')).toEqual([200]);
+    expect(await statuses('/media/wikipedia/commons/Foo.png')).toEqual([200, 429]);
   });
 
   it('GET /media/* returns 502 when upstream fetching fails', async () => {

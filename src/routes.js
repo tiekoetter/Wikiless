@@ -6,21 +6,36 @@ module.exports = (app, utils) => {
   const {
     customLogos,
     handleWikiPage,
+    isMediaCached,
     preferencesPage,
     proxyMedia,
     wikilessFavicon,
     wikilessLogo,
   } = utils
 
+  function mediaWikiDomain(req) {
+    if(req.url.startsWith('/media/thumb_wikimedia_org/')) {
+      return 'thumb.wikimedia.org'
+    }
+    if(req.url.startsWith('/media/maps_wikimedia_org/')) {
+      return 'maps.wikimedia.org'
+    }
+    if(req.url.startsWith('/media/api/rest_v1/media')) {
+      return 'wikimedia.org/api/rest_v1/media'
+    }
+    return ''
+  }
+
+  // Only uncached media downloads should consume the filesystem/upstream
+  // allowance. A single article can reference more images than the limit.
   const filesystemRateLimit = rateLimit({
     windowMs: 60 * 1000,
     limit: 120,
     standardHeaders: 'draft-8',
-    legacyHeaders: false
+    legacyHeaders: false,
+    skip: (req) => req.url.startsWith('/media') && isMediaCached(req, mediaWikiDomain(req))
   })
 
-  // Cached media is served by express.static before reaching this router. Only
-  // uncached media downloads should consume the filesystem/upstream allowance.
   app.get(/^\/media/, filesystemRateLimit)
 
   const preferenceCookieOptions = {
@@ -63,20 +78,12 @@ module.exports = (app, utils) => {
     }
 
     if(req.url.startsWith('/media')) {
-      let media
+      const wikiDomain = mediaWikiDomain(req)
+      const media = await (wikiDomain ? proxyMedia(req, wikiDomain) : proxyMedia(req))
       let mime = ''
 
-      if(req.url.startsWith('/media/thumb_wikimedia_org/')) {
-        media = await proxyMedia(req, 'thumb.wikimedia.org')
-      } else if(req.url.startsWith('/media/maps_wikimedia_org/')) {
-        media = await proxyMedia(req, 'maps.wikimedia.org')
-      } else if(req.url.startsWith('/media/api/rest_v1/media')) {
-        media = await proxyMedia(req, 'wikimedia.org/api/rest_v1/media')
-        if(req.url.includes('render/svg/')) {
-          mime = 'image/svg+xml'
-        }
-      } else {
-        media = await proxyMedia(req)
+      if(wikiDomain === 'wikimedia.org/api/rest_v1/media' && req.url.includes('render/svg/')) {
+        mime = 'image/svg+xml'
       }
 
       if(media.success === true) {
