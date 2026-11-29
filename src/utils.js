@@ -592,7 +592,9 @@ module.exports = function Utils(redis, gotClient = null) {
 <title>${escapeHtmlAttribute(title)}</title>
 <link rel="stylesheet" href="/wikiless.css?v=${stylesheetVersion}">
 <link rel="icon" href="/wikiless-favicon.ico" sizes="16x16 32x32 48x48">
-<link rel="icon" href="/wikiless-favicon.svg" type="image/svg+xml">
+${[32, 48, 96, 192].map((size) => `<link rel="icon" href="/wikiless-favicon-${size}.webp" type="image/webp" sizes="${size}x${size}">`).join('\n')}
+<link rel="icon" href="/wikiless-favicon.svg" type="image/svg+xml" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 ${head}</head>
 <body class="${escapeHtmlAttribute(bodyClass)}">
 <header class="wl-header">

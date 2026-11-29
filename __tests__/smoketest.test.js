@@ -27,8 +27,15 @@ describe('GET /health', () => {
     expect(page.statusCode).toBe(200);
     expect(page.text).toContain('class="client-nojs skin-theme-clientpref-night"');
 
-    const assets = page.text.match(/(?:href|src)="(\/wikiless[^"]+)"/g).map((attribute) => attribute.split('"')[1]);
-    expect(assets).toEqual(expect.arrayContaining([expect.stringMatching(/^\/wikiless\.css/), '/wikiless-favicon.ico', '/wikiless-favicon.svg']));
+    const assets = page.text.match(/(?:href|src)="(\/(?:wikiless|apple-touch-icon)[^"]+)"/g).map((attribute) => attribute.split('"')[1]);
+    expect(assets).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^\/wikiless\.css/),
+      '/wikiless-favicon.ico',
+      '/wikiless-favicon-32.webp',
+      '/wikiless-favicon-192.webp',
+      '/wikiless-favicon.svg',
+      '/apple-touch-icon.png',
+    ]));
     // The header shows the vector icon; the .ico is only a fallback for tabs.
     expect(page.text).toContain('<img src="/wikiless-favicon.svg"');
     for(const asset of new Set(assets)) {
