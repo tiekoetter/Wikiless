@@ -27,3 +27,31 @@ describe('Proxy configuration', () => {
     expect(require('../wikiless.config').trust_proxy).toBe(false)
   })
 })
+
+describe('Cache control configuration', () => {
+  const originalCacheControl = process.env.CACHE_CONTROL
+
+  afterEach(() => {
+    if(originalCacheControl === undefined) {
+      delete process.env.CACHE_CONTROL
+    } else {
+      process.env.CACHE_CONTROL = originalCacheControl
+    }
+    jest.resetModules()
+  })
+
+  test.each([
+    [undefined, true],
+    ['true', true],
+    ['false', false],
+  ])('CACHE_CONTROL=%s sets cache_control to %s', (value, expected) => {
+    if(value === undefined) {
+      delete process.env.CACHE_CONTROL
+    } else {
+      process.env.CACHE_CONTROL = value
+    }
+    jest.resetModules()
+
+    expect(require('../wikiless.config').cache_control).toBe(expected)
+  })
+})
