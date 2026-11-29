@@ -14,7 +14,7 @@ module.exports = function Utils(redis, gotClient = null) {
   const stream = require('stream')
   const { promisify } = require('util')
   const pipeline = promisify(stream.pipeline)
-  const stylesheetVersion = '1'
+  const stylesheetVersion = '2'
   const wikipediaPageCacheVersion = '4'
   // Attributes Wikipedia adds for its editors. They make up a large share of
   // the markup and readers never need them.

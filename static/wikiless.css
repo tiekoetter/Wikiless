@@ -1505,15 +1505,53 @@ table {
    5. Dark theme, for content that brings its own colours
    ========================================================================== */
 
+/* Like the tokens, these rules exist once per way of getting the dark theme.
+   Keep the two blocks identical. */
 @media screen {
-  /* A background set in the wikitext was chosen for dark text. */
+  /* Infoboxes, navigation boxes and message boxes get their colours from
+     templates written for a light page. Wikipedia resets them in its dark
+     theme with the rules below; `notheme` opts a box out. */
+  html.skin-theme-clientpref-night .infobox:not(.notheme) {
+    background-color: var(--background-color-interactive-subtle) !important;
+    color: var(--color-base) !important;
+  }
+
+  html.skin-theme-clientpref-night :is(
+    .infobox td,
+    .infobox th,
+    .infobox p,
+    .infobox > div,
+    .infobox caption,
+    .infobox-above,
+    .infobox-header,
+    .sinottico th,
+    .navbox,
+    .navbox-subgroup,
+    .navbox-group,
+    .navbox-even,
+    .navbox-abovebelow,
+    .navbox-title,
+    .navigation-box,
+    .metadata,
+    .quotebox,
+    .side-box,
+    .side-box div,
+    .skin-nightmode-reset-color
+  ):not(.notheme) {
+    background: inherit !important;
+    color: inherit !important;
+    border-color: var(--border-color-subtle) !important;
+  }
+
+  /* Any other background set in the wikitext was chosen for dark text. */
   html.skin-theme-clientpref-night .mw-parser-output [style*="background"]:not([style*="transparent"]):not([style*="inherit"]):not([style*="var(--"]),
   html.skin-theme-clientpref-night .mw-parser-output [bgcolor] {
     color: var(--color-base-fixed);
   }
 
-  html.skin-theme-clientpref-night .mw-parser-output [style*="background"]:not([style*="transparent"]):not([style*="inherit"]):not([style*="var(--"]) a:not(.new),
-  html.skin-theme-clientpref-night .mw-parser-output [bgcolor] a:not(.new) {
+  /* Not inside the boxes above: their backgrounds are dark now. */
+  html.skin-theme-clientpref-night .mw-parser-output [style*="background"]:not([style*="transparent"]):not([style*="inherit"]):not([style*="var(--"]):not(.infobox *, .navbox *, .side-box *, .metadata, .quotebox, .navigation-box) a:not(.new),
+  html.skin-theme-clientpref-night .mw-parser-output [bgcolor]:not(.infobox *, .navbox *) a:not(.new) {
     color: #36c;
   }
 
@@ -1534,13 +1572,50 @@ table {
 }
 
 @media screen and (prefers-color-scheme: dark) {
+  /* Infoboxes, navigation boxes and message boxes get their colours from
+     templates written for a light page. Wikipedia resets them in its dark
+     theme with the rules below; `notheme` opts a box out. */
+  html.skin-theme-clientpref-os .infobox:not(.notheme) {
+    background-color: var(--background-color-interactive-subtle) !important;
+    color: var(--color-base) !important;
+  }
+
+  html.skin-theme-clientpref-os :is(
+    .infobox td,
+    .infobox th,
+    .infobox p,
+    .infobox > div,
+    .infobox caption,
+    .infobox-above,
+    .infobox-header,
+    .sinottico th,
+    .navbox,
+    .navbox-subgroup,
+    .navbox-group,
+    .navbox-even,
+    .navbox-abovebelow,
+    .navbox-title,
+    .navigation-box,
+    .metadata,
+    .quotebox,
+    .side-box,
+    .side-box div,
+    .skin-nightmode-reset-color
+  ):not(.notheme) {
+    background: inherit !important;
+    color: inherit !important;
+    border-color: var(--border-color-subtle) !important;
+  }
+
+  /* Any other background set in the wikitext was chosen for dark text. */
   html.skin-theme-clientpref-os .mw-parser-output [style*="background"]:not([style*="transparent"]):not([style*="inherit"]):not([style*="var(--"]),
   html.skin-theme-clientpref-os .mw-parser-output [bgcolor] {
     color: var(--color-base-fixed);
   }
 
-  html.skin-theme-clientpref-os .mw-parser-output [style*="background"]:not([style*="transparent"]):not([style*="inherit"]):not([style*="var(--"]) a:not(.new),
-  html.skin-theme-clientpref-os .mw-parser-output [bgcolor] a:not(.new) {
+  /* Not inside the boxes above: their backgrounds are dark now. */
+  html.skin-theme-clientpref-os .mw-parser-output [style*="background"]:not([style*="transparent"]):not([style*="inherit"]):not([style*="var(--"]):not(.infobox *, .navbox *, .side-box *, .metadata, .quotebox, .navigation-box) a:not(.new),
+  html.skin-theme-clientpref-os .mw-parser-output [bgcolor]:not(.infobox *, .navbox *) a:not(.new) {
     color: #36c;
   }
 
@@ -1549,6 +1624,7 @@ table {
     color-scheme: light;
   }
 
+  /* Line drawings and formulas are dark on transparent. */
   html.skin-theme-clientpref-os .skin-invert,
   html.skin-theme-clientpref-os .skin-invert-image img,
   html.skin-theme-clientpref-os .mw-invert,
