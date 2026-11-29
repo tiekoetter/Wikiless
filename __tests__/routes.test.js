@@ -387,6 +387,23 @@ describe('Routes wiring', () => {
     expect(res.headers.location).toBe('/wiki/Foo?lang=zh-min-nan');
   });
 
+  it.each([
+    ['/zh-tw/Foo', '/wiki/Foo?lang=zh&variant=zh-tw'],
+    ['/zh-TW/AC/DC', '/wiki/AC/DC?lang=zh&variant=zh-tw'],
+    ['/zh/%E6%B0%B4', '/wiki/%E6%B0%B4?lang=zh'],
+    ['/zh-cn', '/?lang=zh&variant=zh-cn'],
+    ['/zh-hans/', '/?lang=zh&variant=zh-hans'],
+  ])('GET %s redirects to the zh edition as %s', async (path, location) => {
+    const res = await request(app).get(path);
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe(location);
+  });
+
+  it('GET /zh* does not capture unrelated paths', async () => {
+    const res = await request(app).get('/zhongguo');
+    expect(res.status).toBe(404);
+  });
+
   it('GET / -> handleWikiPage with root prefix', async () => {
     const res = await request(app).get('/');
     expect(res.status).toBe(200);

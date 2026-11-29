@@ -212,12 +212,26 @@ module.exports = (app, utils) => {
     return res.sendStatus(mediaFailureStatus(media.reason, media.statusCode))
   })
 
-  // handle chinese variants
-  app.get(/^\/zh.*$/, (req, res, next) => {
-    const pathSplit = req.path.split('/')
-    const lang = pathSplit[1]
-    const page = pathSplit[2]
-    return res.redirect(`/wiki/${page}?lang=${lang}`)
+  // Chinese variant paths such as zh.wikipedia.org/zh-tw/Title select a script
+  // variant of the zh edition; they are not language editions of their own.
+  const zhVariants = ['zh', 'zh-hans', 'zh-hant', 'zh-cn', 'zh-hk', 'zh-mo', 'zh-my', 'zh-sg', 'zh-tw']
+
+  app.get(/^\/zh(?:-[a-z-]+)?(?:\/|$)/i, (req, res, next) => {
+    const [code, ...title] = req.path.split('/').slice(1)
+    const variant = code.toLowerCase()
+    const query = new URLSearchParams()
+
+    if(zhVariants.includes(variant)) {
+      query.set('lang', 'zh')
+      if(variant !== 'zh') {
+        query.set('variant', variant)
+      }
+    } else {
+      query.set('lang', variant)
+    }
+
+    const page = title.join('/')
+    return res.redirect(`${page ? `/wiki/${page}` : '/'}?${query}`)
   })
 
   app.get('/', (req, res, next) => {
