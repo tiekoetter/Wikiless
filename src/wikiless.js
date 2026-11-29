@@ -135,7 +135,7 @@ app.use((err, req, res, next) => {
   // Express would otherwise answer with the stack trace outside production.
   const status = Number.isInteger(err.status) && err.status >= 400 && err.status <= 499 ? err.status : 500
   if(status === 500) {
-    console.error(`Error while handling ${req.method} ${req.originalUrl}:`, err)
+    console.error('Error while handling %s %s:', req.method, req.originalUrl, err)
   }
   return res.sendStatus(status)
 })
