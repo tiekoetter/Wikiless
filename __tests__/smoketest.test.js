@@ -41,6 +41,13 @@ describe('GET /health', () => {
     }
   });
 
+  it('serves the bundled .well-known policy files', async () => {
+    const res = await request(app).get('/.well-known/gpc.json');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toMatch(/application\/json/);
+    expect(res.body).toHaveProperty('gpc');
+  });
+
   it('answers request errors without stack traces', async () => {
     // A malformed escape sequence makes the router throw a URIError.
     const res = await request(app).get('/wiki/%E0%A4%A');

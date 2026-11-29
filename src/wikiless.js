@@ -112,6 +112,8 @@ app.use(cookieParser())
 // The only forms are the preferences and "Download as PDF" forms.
 app.use(bodyParser.urlencoded({ extended: true, limit: '32kb' }))
 app.use(lusca.csrf({ impl: csrfTokenImpl }))
+// express.static ignores dot directories, so this one needs its own mount.
+app.use('/.well-known', express.static(path.join(__dirname, '../static/.well-known')))
 app.use('/static', express.static(path.join(__dirname, '../static')))
 app.use(express.static(path.join(__dirname, '../static')))
 app.use(express.static(path.join(__dirname, '../media')))
