@@ -92,6 +92,27 @@ describe('GET /health', () => {
     expect(css.text).toMatch(/prefers-color-scheme: dark\) \{\s*html\.skin-theme-clientpref-os/);
   });
 
+  it.each([
+    ['dracula-light', 'day'],
+    ['dracula-dark', 'night'],
+    ['dracula-auto', 'os'],
+  ])('saves and restores the %s theme', async (theme, mode) => {
+    const agent = request.agent(app);
+    const preferences = await agent.get('/preferences');
+    const token = preferences.text.match(/name="_csrf" value="([^"]+)"/)[1];
+    const saved = await agent.post('/preferences').type('form').send({ theme, default_lang: 'en', _csrf: token });
+
+    expect(saved.statusCode).toBe(302);
+    expect(saved.headers['set-cookie'].join(' ')).toContain(`theme=${theme}`);
+    for(const url of ['/preferences', '/about']) {
+      const page = await agent.get(url);
+      expect(page.statusCode).toBe(200);
+      expect(page.text).toContain(`class="client-nojs skin-theme-clientpref-${mode} skin-theme-dracula"`);
+    }
+    const restored = await agent.get('/preferences');
+    expect(restored.text).toContain(`<option value="${theme}" selected>`);
+  });
+
   it('shows the about page in the page shell', async () => {
     const res = await request(app).get('/about');
     expect(res.statusCode).toBe(200);

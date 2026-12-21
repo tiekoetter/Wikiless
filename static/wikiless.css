@@ -194,6 +194,121 @@
   }
 }
 
+/* Dracula keeps Wikipedia's day/night classes for article template styles. */
+html.skin-theme-dracula {
+  --dracula-background: #f6f5f9;
+  --dracula-surface: #fff;
+  --dracula-raised: #f0eef6;
+  --dracula-border: #d8d3e2;
+  --dracula-foreground: #282a36;
+  --dracula-muted: #626878;
+  --dracula-link: #7652a8;
+  --dracula-link-hover: #62418e;
+  --dracula-visited: #8b3d72;
+  --dracula-red: #b52e3e;
+  --dracula-orange: #80500f;
+  --dracula-green: #237a4a;
+  --dracula-inverted: #fff;
+  --dracula-disabled: #d8d3e2;
+  --dracula-notice: #e6e2ed;
+  --dracula-error-bg: #fbe8eb;
+  --dracula-warning-bg: #faf1df;
+  --dracula-success-bg: #e1f3e7;
+
+  --color-base: var(--dracula-foreground);
+  --color-base--hover: var(--dracula-foreground);
+  --color-emphasized: var(--dracula-foreground);
+  --color-subtle: var(--dracula-muted);
+  --color-placeholder: var(--dracula-muted);
+  --color-disabled: var(--dracula-muted);
+  --color-inverted: var(--dracula-inverted);
+  --color-progressive: var(--dracula-link);
+  --color-progressive--hover: var(--dracula-link-hover);
+  --color-progressive--active: var(--dracula-link-hover);
+  --color-destructive: var(--dracula-red);
+  --color-destructive--hover: var(--dracula-red);
+  --color-visited: var(--dracula-visited);
+  --color-visited--hover: var(--dracula-link-hover);
+  --color-destructive--visited: var(--dracula-red);
+  --color-error: var(--dracula-red);
+  --color-warning: var(--dracula-orange);
+  --color-success: var(--dracula-green);
+  --color-notice: var(--dracula-muted);
+  --background-color-base: var(--dracula-background);
+  --background-color-neutral: var(--dracula-raised);
+  --background-color-neutral-subtle: var(--dracula-surface);
+  --background-color-interactive: var(--dracula-raised);
+  --background-color-interactive-subtle: var(--dracula-surface);
+  --background-color-interactive-subtle--hover: var(--dracula-raised);
+  --background-color-disabled: var(--dracula-disabled);
+  --background-color-disabled-subtle: var(--dracula-raised);
+  --background-color-inverted: var(--dracula-foreground);
+  --background-color-progressive: #7652a8;
+  --background-color-progressive--hover: #62418e;
+  --background-color-progressive-subtle: var(--dracula-notice);
+  --background-color-destructive-subtle: var(--dracula-error-bg);
+  --background-color-error-subtle: var(--dracula-error-bg);
+  --background-color-warning-subtle: var(--dracula-warning-bg);
+  --background-color-success-subtle: var(--dracula-success-bg);
+  --background-color-notice-subtle: var(--dracula-raised);
+  --background-color-content-added: var(--dracula-success-bg);
+  --background-color-content-removed: var(--dracula-warning-bg);
+  --border-color-base: var(--dracula-muted);
+  --border-color-subtle: var(--dracula-border);
+  --border-color-muted: var(--dracula-border);
+  --border-color-interactive: var(--dracula-muted);
+  --border-color-progressive: var(--dracula-link);
+  --border-color-inverted: var(--dracula-inverted);
+  --border-color-content-added: var(--dracula-green);
+  --border-color-content-removed: var(--dracula-orange);
+  --box-shadow-color-base: var(--dracula-muted);
+}
+
+/* Keep these palettes identical for pinned dark and automatic dark modes. */
+html.skin-theme-dracula.skin-theme-clientpref-night {
+  --dracula-background: #21222c;
+  --dracula-surface: #282a36;
+  --dracula-raised: #343746;
+  --dracula-border: #6272a4;
+  --dracula-foreground: #f8f8f2;
+  --dracula-muted: #b6b9c9;
+  --dracula-link: #bd93f9;
+  --dracula-link-hover: #d6bcfa;
+  --dracula-visited: #ff79c6;
+  --dracula-red: #ff8585;
+  --dracula-orange: #ffb86c;
+  --dracula-green: #50fa7b;
+  --dracula-inverted: #21222c;
+  --dracula-disabled: #44475a;
+  --dracula-notice: #34304b;
+  --dracula-error-bg: #482e3b;
+  --dracula-warning-bg: #463b30;
+  --dracula-success-bg: #2b4039;
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  html.skin-theme-dracula.skin-theme-clientpref-os {
+    --dracula-background: #21222c;
+    --dracula-surface: #282a36;
+    --dracula-raised: #343746;
+    --dracula-border: #6272a4;
+    --dracula-foreground: #f8f8f2;
+    --dracula-muted: #b6b9c9;
+    --dracula-link: #bd93f9;
+    --dracula-link-hover: #d6bcfa;
+    --dracula-visited: #ff79c6;
+    --dracula-red: #ff8585;
+    --dracula-orange: #ffb86c;
+    --dracula-green: #50fa7b;
+    --dracula-inverted: #21222c;
+    --dracula-disabled: #44475a;
+    --dracula-notice: #34304b;
+    --dracula-error-bg: #482e3b;
+    --dracula-warning-bg: #463b30;
+    --dracula-success-bg: #2b4039;
+  }
+}
+
 /* ==========================================================================
    2. Base
    ========================================================================== */
@@ -1568,8 +1683,8 @@ table {
   }
 
   /* Not inside the boxes above: their backgrounds are dark now. */
-  html.skin-theme-clientpref-night .mw-parser-output [style*="background"]:not([style*="transparent"]):not([style*="inherit"]):not([style*="var(--"]):not(.infobox *, .navbox *, .side-box *, .metadata, .quotebox, .navigation-box) a:not(.new),
-  html.skin-theme-clientpref-night .mw-parser-output [bgcolor]:not(.infobox *, .navbox *) a:not(.new) {
+  html.skin-theme-clientpref-night .mw-parser-output [style*="background"]:not([style*="transparent"]):not([style*="inherit"]):not([style*="var(--"]):not(.infobox, .infobox *, .navbox, .navbox *, .side-box, .side-box *, .metadata, .quotebox, .navigation-box) a:not(.new),
+  html.skin-theme-clientpref-night .mw-parser-output [bgcolor]:not(.infobox, .infobox *, .navbox, .navbox *, .side-box, .side-box *, .metadata, .quotebox, .navigation-box) a:not(.new) {
     color: #36c;
   }
 
@@ -1632,8 +1747,8 @@ table {
   }
 
   /* Not inside the boxes above: their backgrounds are dark now. */
-  html.skin-theme-clientpref-os .mw-parser-output [style*="background"]:not([style*="transparent"]):not([style*="inherit"]):not([style*="var(--"]):not(.infobox *, .navbox *, .side-box *, .metadata, .quotebox, .navigation-box) a:not(.new),
-  html.skin-theme-clientpref-os .mw-parser-output [bgcolor]:not(.infobox *, .navbox *) a:not(.new) {
+  html.skin-theme-clientpref-os .mw-parser-output [style*="background"]:not([style*="transparent"]):not([style*="inherit"]):not([style*="var(--"]):not(.infobox, .infobox *, .navbox, .navbox *, .side-box, .side-box *, .metadata, .quotebox, .navigation-box) a:not(.new),
+  html.skin-theme-clientpref-os .mw-parser-output [bgcolor]:not(.infobox, .infobox *, .navbox, .navbox *, .side-box, .side-box *, .metadata, .quotebox, .navigation-box) a:not(.new) {
     color: #36c;
   }
 

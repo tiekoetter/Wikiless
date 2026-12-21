@@ -138,7 +138,7 @@ describe('Utils factory', () => {
 
     const result = await utils.download('https://de.wikipedia.org/wiki/Foo');
 
-    const cacheKey = 'wikiless:page:v5:Wikiless:https://de.wikipedia.org/wiki/Foo?useskin=vector';
+    const cacheKey = 'wikiless:page:v6:Wikiless:https://de.wikipedia.org/wiki/Foo?useskin=vector';
     expect(fakeRedis.get).toHaveBeenCalledWith(cacheKey);
     expect(result).toEqual(expect.objectContaining({
       success: true,
@@ -316,6 +316,17 @@ describe('Utils factory', () => {
     expect(result).toContain(`<html lang="en" dir="ltr" class="client-nojs skin-theme-clientpref-${mode}">`);
     // Text that merely mentions the class is content, not markup.
     expect(result).toContain('<p>skin-theme-clientpref-os</p>');
+  });
+
+  test.each([
+    ['dracula-light', 'day'],
+    ['dracula-dark', 'night'],
+    ['dracula-auto', 'os'],
+  ])('applyUserMods() applies Dracula with the %s preference', (theme, mode) => {
+    const html = '<html class="client-nojs skin-theme-clientpref-os"><body>skin-theme-clientpref-os</body></html>';
+    expect(utils.applyUserMods(html, theme)).toBe(
+      `<html class="client-nojs skin-theme-clientpref-${mode} skin-theme-dracula"><body>skin-theme-clientpref-os</body></html>`
+    );
   });
 
   // The parts of a Wikipedia page (legacy Vector skin) the shell is built from.
@@ -1040,6 +1051,18 @@ describe('Utils factory', () => {
     expect(html.match(/<option value="(|white|dark)" selected>/g)).toHaveLength(1);
     expect(html).toContain('<option value="de" selected>');
     expect(html).toContain('<a class="wl-brand" href="/?lang=de">');
+  });
+
+  test.each([
+    ['dracula-light', 'day'],
+    ['dracula-dark', 'night'],
+    ['dracula-auto', 'os'],
+  ])('preferencesPage() selects the %s preference', (theme, mode) => {
+    const html = utils.preferencesPage({ cookies: { default_lang: 'en', theme }, query: {} });
+
+    expect(html).toContain(`class="client-nojs skin-theme-clientpref-${mode} skin-theme-dracula"`);
+    expect(html).toContain(`<option value="${theme}" selected>`);
+    expect(html.match(/<option value="(?:|white|dark|dracula-(?:light|dark|auto))" selected>/g)).toHaveLength(1);
   });
 
   test('aboutPage() shows static/about.html inside the page shell', async () => {
