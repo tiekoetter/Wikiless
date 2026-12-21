@@ -51,6 +51,9 @@ WIKILESS_CONTACT_EMAIL=maintainer@example.com
 Pages follow the light or dark setting of the visitor's browser or device.
 Visitors can pin either theme on the Preferences page. To pin a theme for
 visitors who have not chosen one, set `THEME=dark` or `THEME=white`.
+The Preferences page also offers Dracula in light, dark, and automatic
+variants. Set `THEME=dracula-light`, `THEME=dracula-dark`, or
+`THEME=dracula-auto` to make one the instance default.
 
 ## Instance branding and About page
 

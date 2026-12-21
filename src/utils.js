@@ -14,8 +14,8 @@ module.exports = function Utils(redis, gotClient = null) {
   const stream = require('stream')
   const { promisify } = require('util')
   const pipeline = promisify(stream.pipeline)
-  const stylesheetVersion = '3'
-  const wikipediaPageCacheVersion = '5'
+  const stylesheetVersion = '4'
+  const wikipediaPageCacheVersion = '6'
   // Attributes Wikipedia adds for its editors. They make up a large share of
   // the markup and readers never need them.
   const editorAttributes = new Set(['data-mw', 'data-parsoid', 'about'])
@@ -668,8 +668,11 @@ ${footer ? `<footer class="wl-footer">${footer}</footer>` : ''}
     * automatic theme; the class names are the ones Wikipedia itself uses, so
     * the dark mode rules that templates ship with their content apply too.
     */
-    const mode = theme === 'white' ? 'day' : theme === 'dark' ? 'night' : 'os'
-    return data.replace(/(<html\b[^>]*\bclass="[^"]*)skin-theme-clientpref-[a-z]+/i, `$1skin-theme-clientpref-${mode}`)
+    const dracula = ['dracula-light', 'dracula-dark', 'dracula-auto'].includes(theme)
+    const mode = theme === 'white' || theme === 'dracula-light' ? 'day'
+      : theme === 'dark' || theme === 'dracula-dark' ? 'night' : 'os'
+    return data.replace(/(<html\b[^>]*\bclass="[^"]*)skin-theme-clientpref-[a-z]+/i,
+      `$1skin-theme-clientpref-${mode}${dracula ? ' skin-theme-dracula' : ''}`)
   }
 
   this.setWikiPageCacheHeaders = (req, res) => {
@@ -1287,9 +1290,12 @@ ${csrfInput}
 <div class="wl-field">
 <label for="theme">Theme</label>
 <select id="theme" name="theme">
-<option value="" ${(theme !== 'white' && theme !== 'dark' ? 'selected' : '')}>Automatic</option>
+<option value="" ${(!['white', 'dark', 'dracula-light', 'dracula-dark', 'dracula-auto'].includes(theme) ? 'selected' : '')}>Automatic</option>
 <option value="white" ${(theme === 'white' ? 'selected' : '')}>Light</option>
 <option value="dark" ${(theme === 'dark' ? 'selected' : '')}>Dark</option>
+<option value="dracula-auto" ${(theme === 'dracula-auto' ? 'selected' : '')}>Dracula - Automatic</option>
+<option value="dracula-light" ${(theme === 'dracula-light' ? 'selected' : '')}>Dracula - Light</option>
+<option value="dracula-dark" ${(theme === 'dracula-dark' ? 'selected' : '')}>Dracula - Dark</option>
 </select>
 <p class="wl-hint">Automatic follows the light or dark setting of your browser or device.</p>
 </div>
