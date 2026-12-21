@@ -39,6 +39,9 @@ describe('Utils factory', () => {
     utils = new Utils(fakeRedis, { stream: (...args) => mockGotStream(...args) });
     config.http_proxy = '';
     config.no_proxy = '';
+    for(const key of ['instance_name', 'operator_name', 'services_url', 'donation_url', 'forum_url', 'instance_notice', 'about_file']) {
+      delete config[key];
+    }
     global.protocol = 'https://';
   });
 
@@ -135,7 +138,7 @@ describe('Utils factory', () => {
 
     const result = await utils.download('https://de.wikipedia.org/wiki/Foo');
 
-    const cacheKey = 'wikiless:page:v4:https://de.wikipedia.org/wiki/Foo?useskin=vector';
+    const cacheKey = 'wikiless:page:v5:Wikiless:https://de.wikipedia.org/wiki/Foo?useskin=vector';
     expect(fakeRedis.get).toHaveBeenCalledWith(cacheKey);
     expect(result).toEqual(expect.objectContaining({
       success: true,
@@ -1048,9 +1051,64 @@ describe('Utils factory', () => {
     expect(html).toContain('<header class="wl-header">');
     expect(html).toContain(`<title>${source.match(/<title>([^<]*)<\/title>/)[1]}</title>`);
     expect(html).toContain(source.match(/<h1>[^<]*<\/h1>/)[0]);
+    expect(html).not.toMatch(/Tiekoetter\.com|www\.tiekoetter\.com|forum\.tiekoetter\.com|Anubis/);
+    expect(html).toContain(`<h4>Wikiless version</h4><p>${require('../package.json').version}</p>`);
     // Crawler directives of the original document are kept.
     for(const meta of source.match(/<meta name="(?!viewport)[^>]*>/g)) {
       expect(html).toContain(meta);
     }
+  });
+
+  test('instance settings customize the shared shell and About page with escaped text', async () => {
+    Object.assign(config, {
+      instance_name: 'Community <Wiki>',
+      operator_name: 'Friends & readers',
+      instance_notice: '<strong>Maintenance</strong>',
+      services_url: 'https://example.org/services?a=1&b=2',
+      donation_url: 'https://example.org/donate',
+      forum_url: 'https://example.org/forum',
+    });
+
+    const html = await utils.aboutPage({ cookies: {}, query: {} });
+    expect(html).toContain('<title>About - Community &lt;Wiki&gt;</title>');
+    expect(html).toContain('<span>Community &lt;Wiki&gt;</span>');
+    expect(html).toContain('<h2>Friends &amp; readers</h2>');
+    expect(html).toContain('<p>&lt;strong&gt;Maintenance&lt;/strong&gt;</p>');
+    expect(html).toContain('<a href="https://example.org/services?a=1&amp;b=2">Services</a>');
+    expect(html).toContain('<a href="https://example.org/donate">Donate</a>');
+    expect(html).toContain('<a href="https://example.org/forum">Forum</a>');
+    expect(utils.preferencesPage({ cookies: {}, query: {} }))
+      .toContain('<title>Preferences - Community &lt;Wiki&gt;</title>');
+  });
+
+  test('changing the instance name uses a different rendered page cache', async () => {
+    fakeRedis.get.mockResolvedValue('<html>cached</html>');
+    await utils.download('https://en.wikipedia.org/wiki/Foo');
+    const defaultKey = fakeRedis.get.mock.calls[0][0];
+    config.instance_name = 'Community Wiki';
+    await utils.download('https://en.wikipedia.org/wiki/Foo');
+    expect(fakeRedis.get.mock.calls[1][0]).not.toBe(defaultKey);
+  });
+
+  test('a custom About file replaces the default content but keeps the shell', async () => {
+    config.about_file = '/custom/about.html';
+    const readFile = jest.spyOn(fs, 'readFile').mockResolvedValue(
+      '<html><head><title>Community</title></head><body><h1>Welcome</h1></body></html>'
+    );
+    try {
+      const html = await utils.aboutPage({ cookies: {}, query: {} });
+      expect(readFile).toHaveBeenCalledWith('/custom/about.html', 'utf8');
+      expect(html).toContain('<title>Community</title>');
+      expect(html).toContain('<h1>Welcome</h1>');
+      expect(html).toContain('<header class="wl-header">');
+      expect(html).not.toContain('Wikiless version');
+    } finally {
+      readFile.mockRestore();
+    }
+  });
+
+  test('an unreadable custom About file fails explicitly', async () => {
+    config.about_file = path.join(__dirname, '../media/__test__/missing-about.html');
+    await expect(utils.aboutPage({ cookies: {}, query: {} })).rejects.toThrow();
   });
 });

@@ -15,9 +15,18 @@ const bodyParser = require('body-parser')
 app.get('/health', (req, res) => res.sendStatus(200));
 
 const redis = (() => {
+  const socketPath = config.redis_socket || (config.redis_url.startsWith('/') ? config.redis_url : '')
+  let redisUrl = config.redis_url
+  if(!socketPath && config.redis_database !== undefined) {
+    // node-redis gives the URL database precedence over the database option.
+    const url = new URL(redisUrl)
+    url.pathname = `/${config.redis_database}`
+    redisUrl = url.href
+  }
   const redisOptions = {
-    url: config.redis_url,
-    password: config.redis_password
+    ...(socketPath ? { socket: { path: socketPath } } : { url: redisUrl }),
+    password: config.redis_password,
+    ...(config.redis_database === undefined ? {} : { database: config.redis_database })
   }
 
   const client = r.createClient(redisOptions)
@@ -112,6 +121,7 @@ app.use(cookieParser())
 // The only forms are the preferences and "Download as PDF" forms.
 app.use(bodyParser.urlencoded({ extended: true, limit: '32kb' }))
 app.use(lusca.csrf({ impl: csrfTokenImpl }))
+app.get(['/about.html', '/static/about.html'], (req, res) => res.redirect('/about'))
 // express.static ignores dot directories, so this one needs its own mount.
 app.use('/.well-known', express.static(path.join(__dirname, '../static/.well-known')))
 app.use('/static', express.static(path.join(__dirname, '../static')))
