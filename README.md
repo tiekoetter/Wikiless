@@ -52,6 +52,61 @@ Pages follow the light or dark setting of the visitor's browser or device.
 Visitors can pin either theme on the Preferences page. To pin a theme for
 visitors who have not chosen one, set `THEME=dark` or `THEME=white`.
 
+## Instance branding and About page
+
+Configure public instance details in `wikiless.config` or with these environment
+variables. Defaults contain no operator promotion or deployment-specific notice;
+Wikiless project identity and source attribution remain.
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `WIKILESS_INSTANCE_NAME` | Name in the shared header and local page titles | `Wikiless` |
+| `WIKILESS_OPERATOR_NAME` | Operator heading on the About page | Empty |
+| `WIKILESS_SERVICES_URL` | Services link on the About page | Hidden |
+| `WIKILESS_DONATION_URL` | Donation link on the About page | Hidden |
+| `WIKILESS_FORUM_URL` | Forum link on the About page | Hidden |
+| `WIKILESS_INSTANCE_NOTICE` | Plain-text About notice, e.g. bot-protection requirements | Empty |
+| `WIKILESS_ABOUT_FILE` | Custom About HTML file, replacing the default content | Bundled About page |
+
+Names and notices are escaped as text; links must be absolute HTTP(S) URLs.
+A custom About file is trusted, operator-supplied HTML (a full document or a body
+fragment), rendered inside the normal page shell. Its title and named metadata
+are preserved; the default operator sections and version are not appended.
+Relative file paths resolve from the process working directory. An unreadable
+file produces an error rather than silently showing default content. The
+`/about.html` and `/static/about.html` paths redirect to `/about`.
+
+With Docker Compose, set these variables in your `.env` file. To use a custom
+About file, also bind-mount it into the container and set `WIKILESS_ABOUT_FILE`
+to its container path. Restart Wikiless after changing environment settings.
+Keep source attribution and comply with the project's AGPL license when
+deploying modified versions.
+
+## Redis connection
+
+`REDIS_URL` accepts a complete `redis://` or `rediss://` URL, a bare hostname
+(optionally with a port), or an absolute Unix socket path. It defaults to
+`redis://wikiless_redis`. `REDIS_HOST` remains a fallback for older deployments.
+Alternatively, set `REDIS_SOCKET` to an absolute Unix socket path; it takes
+precedence over `REDIS_URL`.
+
+`REDIS_PASSWORD` supplies authentication; `REDIS_AUTH` is an alias used only when
+`REDIS_PASSWORD` is unset. `REDIS_DB` optionally selects a non-negative integer
+database, overriding a URL's database. When unset or empty, the URL's database is
+preserved, or Redis uses database `0`.
+
+```env
+REDIS_URL=/run/redis/redis.sock
+REDIS_DB=3
+REDIS_AUTH=your-redis-password
+```
+
+The Wikiless process must have permission to access the socket. For containers,
+mount the socket directory and use its container path. The bundled Compose
+Redis service uses TCP by default; socket deployments need their own Redis
+socket configuration. Compose forwards the same Redis variables from `.env`;
+leave `REDIS_DB` unset or empty to preserve database selection in the URL.
+
 ## Media cache
 
 Images, map tiles and PDFs fetched from Wikimedia are cached in the `media`

@@ -16,6 +16,45 @@ jest.mock('../wikiless.config', () => ({
 const request = require('supertest');
 const app = require('../src/wikiless.js');
 
+jest.mock('redis', () => ({
+  createClient: jest.fn((options) => jest.requireActual('redis').createClient(options)),
+}));
+
+describe('Redis client options', () => {
+  test.each([
+    [{ redis_url: 'redis://cache:6379/2' }, { url: 'redis://cache:6379/2', password: '' }],
+    [{ redis_url: '/run/redis/redis.sock', redis_database: 3, redis_password: 'secret' },
+      { socket: { path: '/run/redis/redis.sock' }, database: 3, password: 'secret' }],
+    [{ redis_socket: '/run/redis/explicit.sock', redis_database: 0 },
+      { socket: { path: '/run/redis/explicit.sock' }, database: 0, password: '' }],
+    [{ redis_url: 'rediss://cache:6380/2', redis_database: 3 },
+      { url: 'rediss://cache:6380/3', database: 3, password: '' }],
+    [{ redis_url: 'redis://cache:6379/2', redis_database: 0 },
+      { url: 'redis://cache:6379/0', database: 0, password: '' }],
+  ])('passes connection settings %j to node-redis', (settings, expected) => {
+    jest.isolateModules(() => {
+      const config = require('../wikiless.config');
+      const original = { ...config };
+      try {
+        Object.assign(config, settings);
+        require('../src/wikiless.js');
+        const { createClient } = require('redis');
+        expect(createClient).toHaveBeenLastCalledWith(expected);
+        const client = createClient.mock.results.at(-1).value;
+        if(expected.socket) {
+          expect(client.options.socket.path).toBe(expected.socket.path);
+        }
+        expect(client.options.database).toBe(expected.database ?? 2);
+      } finally {
+        for(const key of Object.keys(config)) {
+          delete config[key];
+        }
+        Object.assign(config, original);
+      }
+    });
+  });
+});
+
 describe('GET /health', () => {
   it('should respond with 200', async () => {
     const res = await request(app).get('/health');
@@ -58,6 +97,12 @@ describe('GET /health', () => {
     expect(res.statusCode).toBe(200);
     expect(res.text).toContain('<link rel="stylesheet" href="/wikiless.css');
     expect(res.text).toContain('<h1>About</h1>');
+  });
+
+  it.each(['/about.html', '/static/about.html'])('redirects %s to the configured About page', async (url) => {
+    const res = await request(app).get(url);
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe('/about');
   });
 
   it('serves the bundled .well-known policy files', async () => {

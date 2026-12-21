@@ -15,7 +15,7 @@ module.exports = function Utils(redis, gotClient = null) {
   const { promisify } = require('util')
   const pipeline = promisify(stream.pipeline)
   const stylesheetVersion = '3'
-  const wikipediaPageCacheVersion = '4'
+  const wikipediaPageCacheVersion = '5'
   // Attributes Wikipedia adds for its editors. They make up a large share of
   // the markup and readers never need them.
   const editorAttributes = new Set(['data-mw', 'data-parsoid', 'about'])
@@ -336,7 +336,7 @@ module.exports = function Utils(redis, gotClient = null) {
   }
 
   function wikipediaPageCacheKey(url) {
-    return `wikiless:page:v${wikipediaPageCacheVersion}:${url}`
+    return `wikiless:page:v${wikipediaPageCacheVersion}:${encodeURIComponent(config.instance_name || 'Wikiless')}:${url}`
   }
 
   function encodeMediaPathSegment(decoded) {
@@ -583,6 +583,7 @@ module.exports = function Utils(redis, gotClient = null) {
   function renderDocument({ title, lang, htmlLang = 'en', dir = 'ltr', bodyClass = '', searchLabel = 'Search Wikipedia', wikipediaUrl = '', backPath = '/', head = '', main, footer = '' }) {
     const escapedLang = escapeHtmlAttribute(lang)
     const escapedSearchLabel = escapeHtmlAttribute(searchLabel)
+    const instanceName = escapeHtmlAttribute(config.instance_name || 'Wikiless')
 
     return `<!DOCTYPE html>
 <html lang="${escapeHtmlAttribute(htmlLang)}" dir="${dir === 'rtl' ? 'rtl' : 'ltr'}" class="client-nojs skin-theme-clientpref-os">
@@ -599,13 +600,13 @@ ${head}</head>
 <body class="${escapeHtmlAttribute(bodyClass)}">
 <header class="wl-header">
 <div class="wl-header-inner">
-<a class="wl-brand" href="/?lang=${encodeURIComponent(lang)}"><img src="/wikiless-favicon.svg" alt="" width="32" height="32"><span>Wikiless</span></a>
+<a class="wl-brand" href="/?lang=${encodeURIComponent(lang)}"><img src="/wikiless-favicon.svg" alt="" width="32" height="32"><span>${instanceName}</span></a>
 <form class="wl-search" action="/w/index.php" method="get" role="search">
 <input type="search" name="search" placeholder="${escapedSearchLabel}" aria-label="${escapedSearchLabel}" autocomplete="off" autocapitalize="none" spellcheck="false">
 <input type="hidden" name="lang" value="${escapedLang}">
 <button type="submit" aria-label="${escapedSearchLabel}">${icons.search}</button>
 </form>
-<nav class="wl-nav" aria-label="Wikiless">
+<nav class="wl-nav" aria-label="${instanceName}">
 ${wikipediaUrl ? `<a href="${escapeHtmlAttribute(wikipediaUrl)}">View on Wikipedia</a>` : ''}
 <a href="/about">About</a>
 <a href="/preferences?back=${encodeURIComponent(backPath)}">Preferences</a>
@@ -1303,30 +1304,44 @@ ${lang_select}
 </main>`
 
     return this.applyUserMods(renderDocument({
-      title: 'Preferences - Wikiless',
+      title: `Preferences - ${config.instance_name || 'Wikiless'}`,
       lang: this.getLang(req),
       backPath: (req.query && req.query.back) || '/',
       main
     }), theme)
   }
 
-  // static/about.html is a plain HTML document that operators can replace.
-  // Its content is shown inside the same page shell as everything else.
   this.aboutPage = async (req) => {
-    const source = parser.parse(await fs.readFile(path.join(__dirname, '../static/about.html'), 'utf8'))
+    const aboutFile = config.about_file ? path.resolve(config.about_file) : path.join(__dirname, '../static/about.html')
+    const source = parser.parse(await fs.readFile(aboutFile, 'utf8'))
     const title = source.querySelector('title')
     const body = source.querySelector('body')
     const head = source.querySelectorAll('head meta[name]')
       .filter((meta) => meta.getAttribute('name') !== 'viewport')
       .map((meta) => `${meta.toString()}\n`)
       .join('')
+    let content = body ? body.innerHTML : source.toString()
+
+    if(!config.about_file) {
+      const links = [
+        ['Services', config.services_url],
+        ['Donate', config.donation_url],
+        ['Forum', config.forum_url]
+      ].filter(([, url]) => url)
+        .map(([label, url]) => `<p><a href="${escapeHtmlAttribute(url)}">${label}</a></p>`)
+        .join('\n')
+      content += `${config.operator_name ? `<h2>${escapeHtmlAttribute(config.operator_name)}</h2>` : ''}
+${config.instance_notice ? `<p>${escapeHtmlAttribute(config.instance_notice)}</p>` : ''}
+${links}
+<h4>Wikiless version</h4><p>${escapeHtmlAttribute(require('../package.json').version)}</p>`
+    }
 
     return this.applyUserMods(renderDocument({
-      title: title ? title.text : 'About - Wikiless',
+      title: config.about_file && title ? title.text : `About - ${config.instance_name || 'Wikiless'}`,
       lang: this.getLang(req),
       backPath: '/about',
       head,
-      main: `<main id="content" class="wl-main wl-narrow"><div class="wl-content wl-about">${body ? body.innerHTML : source.toString()}</div></main>`
+      main: `<main id="content" class="wl-main wl-narrow"><div class="wl-content wl-about">${content}</div></main>`
     }), req.cookies && req.cookies.theme)
   }
 
