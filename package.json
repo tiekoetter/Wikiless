@@ -13,7 +13,7 @@
     "http-proxy-agent": "^9.1.1",
     "https-proxy-agent": "^9.1.1",
     "lusca": "^1.7.0",
-    "node-html-parser": "^9.0.24",
+    "node-html-parser": "^9.0.25",
     "redis": "^6.4.0"
   },
   "devDependencies": {
